@@ -203,8 +203,7 @@ extension NavigationHost {
 
     func installSplit(_ p: Projection, first: [RouteController], rule: StackSplit, in parent: UIViewController) {
         let split = makeSplit(first: first, rule: rule)
-        // A launch no link started shows the list first where the split starts folded (LLP 1127 D4)
-        split.startDetailUnchosen = first.count > 1 && presenter.session.map { $0.openedAtStartLocation && $0.firstDrawMs == nil } == true
+        split.launchTop = SplitIOS.launchTop(presenter.session, routes: first.count)
         self.split = split
         primaryNavigation = split.list
         startSplit(split, first: first)
@@ -247,7 +246,7 @@ extension NavigationHost {
         // detail kept behind the folded list shows it again (LLP 1127 D14)
         let revision = presenter.session?.routerRevision ?? 0
         let owed = reveal ?? (split.revealOwed && stack.count > 1 ? true : nil)
-        if owed == true { split.startDetailUnchosen = false }
+        if owed == true { split.launchTop = nil }
         guard split.show(stack, animated: animated, relocated: relocated, revealsDetail: owed) else {
             #if os(iOS)
             if split.pairedSearch?.placesResultsInDetail == true {

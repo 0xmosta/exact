@@ -21,6 +21,8 @@ mod back;
 pub use back::TabBackTarget;
 #[path = "router_change.rs"]
 mod change;
+#[path = "router_launch.rs"]
+mod launch;
 pub use change::{InputCommit, LaunchedEntry, RouterChange};
 
 /// Share bindings as `(token, visit_id)`, `(token, uuid)`, and `(uuid, file_tokens)` lists.
@@ -52,6 +54,13 @@ pub trait Routing {
     /// The router value a boot starts from: the carried router when the
     /// table still fits it, else a launch at `launch`.
     fn initial(&self, carried: Option<&Router>, launch: &str) -> Result<Value, RunnerError>;
+    /// Whether a launch at `location` opens a declared route, not only
+    /// `notfound` (LLP 1038 D5, the app's own launch location).
+    fn launches(&self, location: &str) -> bool;
+    /// Note that the app's `launch=` named where this boot opens.
+    fn name_launch(&mut self);
+    /// Whether it did (LLP 1038 D5).
+    fn launch_named(&self) -> bool;
     /// `value` as a router, when it is a valid one.
     fn read(&self, value: &Value) -> Option<Router>;
     /// Return to an earlier visit in the selected stack, only from its current top.
@@ -193,6 +202,8 @@ pub struct RouterContext {
     pending: std::collections::VecDeque<RouterChange>,
     /// What [`Routing::take_opened`] gives
     opened: Option<(u64, String)>,
+    /// What [`Routing::launch_named`] gives
+    named: bool,
     /// The visit, fragment and activation a host scrolls to once the
     /// content settles.
     fragment: Option<(u64, String, u64)>,
@@ -306,6 +317,7 @@ impl RouterContext {
             tab_back_target: None,
             pending: std::collections::VecDeque::new(),
             opened: None,
+            named: false,
             fragment: None,
             unshown: SortedSet::new(),
             activations: 0,
@@ -691,6 +703,18 @@ impl Routing for RouterContext {
         Ok(value)
     }
 
+    fn launches(&self, location: &str) -> bool {
+        !location.contains(['\n', '\r']) && self.table.matches_pattern(location).is_some()
+    }
+
+    fn name_launch(&mut self) {
+        self.named = true;
+    }
+
+    fn launch_named(&self) -> bool {
+        self.named
+    }
+
     fn read(&self, value: &Value) -> Option<Router> {
         if let Some(reads) = self.reads.borrow().as_ref() {
             if crate::compare::same(&reads.value, value) {
@@ -984,56 +1008,6 @@ impl Routing for RouterContext {
 }
 
 impl<D: DataSource> Runner<D> {
-    pub(super) fn init_slots(
-        &mut self,
-        carried: Option<&Carried>,
-        launch: &str,
-    ) -> Result<(), RunnerError> {
-        // A launch fact the kernel keeps for every commit (LLP 1060.000 D3).
-        self.kernel
-            .set_natural_text(crate::time::launch_natural_text());
-        self.slots = vec![Value::Unit; self.plan.slots.len()];
-        // The router may be a later slot: fill it before *any* initializer.
-        if let Some(context) = &self.router {
-            let slot = context.slot();
-            let name = self.plan.str(self.plan.slot(slot).name);
-            let old = carried
-                .and_then(|c| c.router.as_ref())
-                .filter(|(n, _)| n == name)
-                .map(|(_, old)| old);
-            self.slots[slot.0 as usize] = context.initial(old, launch)?;
-        }
-        // @ref LLP 1060 D4 — the locale slot is the last one lowered, and an
-        // initializer may call `t`: it is filled first.
-        // The format slot reads it, and is filled next (LLP 1054.000.003 D6).
-        let locale = self.plan.locale.map(|s| s.0 as usize);
-        let format = self.plan.format.map(|s| s.0 as usize);
-        let rest = (0..self.plan.slots.len()).filter(|i| Some(*i) != locale && Some(*i) != format);
-        for i in locale.into_iter().chain(format).chain(rest) {
-            let row = &self.plan.slots[i];
-            if row.owner.is_some() || row.late || self.plan.router == Some(SlotsId(i as u32)) {
-                continue;
-            }
-            self.init_slot(i, carried)?;
-            // The language the app chose (`setLocale`), else where the
-            // viewer is, known at launch (`launching_with`): the locale
-            // `set_place` writes, before any initializer calls `t`.
-            if Some(i) == locale {
-                let chosen = self.chosen_locale();
-                if chosen.is_some() || crate::time::launch_place().is_some() {
-                    let requested = chosen.unwrap_or_else(|| self.place.locale.clone());
-                    if let Some(resolved) = self.plan.resolve_locale(&requested) {
-                        self.slots[i] = Value::str(resolved);
-                    }
-                }
-            }
-            if let (Some(i), Some(locale)) = (format.filter(|f| *f == i), locale) {
-                self.slots[i] = Value::str(&self.format_locale_of(locale));
-            }
-        }
-        Ok(())
-    }
-
     /// The root slots of children used outside every region, initialized
     /// as the root instance first renders: after boot settlement, so an
     /// initializer may read derives and resources (LLP 1017 P4c). A carried

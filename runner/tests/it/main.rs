@@ -40,6 +40,7 @@ mod incremental;
 mod keep_mounted;
 mod keep_sent;
 mod launch_ask;
+mod launch_named;
 mod launch_stand_in;
 mod list_layout;
 mod listed;

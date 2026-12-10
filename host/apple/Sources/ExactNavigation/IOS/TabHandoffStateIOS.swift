@@ -328,7 +328,7 @@ extension NavigationHost {
         let prevDefer = tabHandoff.deferRouteHatches
         tabHandoff.deferRouteHatches = true
         defer { tabHandoff.deferRouteHatches = prevDefer }
-        columns.startDetailUnchosen = source.startDetailUnchosen
+        columns.launchTop = source.launchTop
         columns.sidebarRow = source.sidebarRow
         columns.pressedRows = source.pressedRows
         columns.topLocation = source.topLocation

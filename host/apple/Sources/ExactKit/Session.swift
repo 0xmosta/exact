@@ -344,8 +344,8 @@ public final class ExactSession {
     let buttonMeasurements = ButtonMeasureCache(), segmentedMeasurements = SegmentedMeasureCache()
     package let presenter: Presenter
     var launchLocation: String? // a pre-boot `openURL`'s location, until the first frame (LaunchURL.swift)
-    /// Whether this launch opened at the manifest's start location, no link having started it (`openStartLocation`).
-    package internal(set) var openedAtStartLocation = false
+    /// Where this launch opened (`openStartLocation`, `openIncoming`, the routes' `launch=`); nil when nothing gave a location.
+    package internal(set) var openedAt: OpenedAt?
     var seenNavigationEntries: Set<UInt64>?
     /// When work last ended (`workEnded`), on the `CACurrentMediaTime` clock: a metric's ledger read is no earlier (`ExactLaunch.readLedger`).
     var workEndedAt = 0.0, activeApply: UInt64? = nil, nextApply: UInt64 = 0
@@ -925,6 +925,7 @@ public final class ExactSession {
             notificationHost.replaceBackgroundActions(self)
             if restart { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false; shareHost.reconcileAfterBoot(self) } // a fresh boot's autofocus waits again
             booted = true; app.buildSessionBooted(self)
+            if runtime.launchNamed { openedAt = .named }
             text.commitFonts()
             appFileRoots = AppFiles.learn(runtime) // before the first frame's `app:/` images load (LLP 1069.002 D7)
             if restart { resetActivationForReplacement() }

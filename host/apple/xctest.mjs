@@ -208,6 +208,10 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   const sidebar = resolve(dir, 'split-sidebar.contract');
   writeFileSync(sidebar, readFileSync(resolve(root, 'scripts/fixtures/split-back.contract'), 'utf8').replace('listStyle="inset-grouped"', 'listStyle="sidebar"'));
   contract([sidebar, '-o', env[`${prefix}_SPLIT_SIDEBAR_PLAN`] = resolve(dir, 'split-sidebar.plan')]);
+  // SplitIOSTests' app-named launch: split-back with a `launch=` that names book a (LLP 1038 D5).
+  const named = resolve(dir, 'split-launch.contract');
+  writeFileSync(named, readFileSync(resolve(root, 'scripts/fixtures/split-back.contract'), 'utf8').replace('routes nav\n', 'routes nav launch=("/book/a")\n'));
+  contract([named, '-o', env[`${prefix}_SPLIT_LAUNCH_PLAN`] = resolve(dir, 'split-launch.plan')]);
   // SplitSidebarIOSTests' written ground: split-ground's directory with a background its author wrote (LLP 1127 D3).
   const written = resolve(dir, 'split-ground-written.contract');
   writeFileSync(written, readFileSync(resolve(root, 'scripts/fixtures/split-ground.contract'), 'utf8').replace('list testId="books" appearance="auto"', 'list testId="books" appearance="auto" background-color="light-dark(#fff8e1, #3e2723)"'));

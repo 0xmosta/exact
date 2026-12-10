@@ -1487,7 +1487,7 @@
         "host/apple/src/abi/exports.rs: exact_role_keys",
         "host/apple/src/abi/exports.rs: exact_route_bar",
         "host/apple/src/abi/exports.rs: exact_route_matches",
-        "host/apple/src/abi/exports.rs: exact_route_one_location",
+        "host/apple/src/abi/exports.rs: exact_route_facts",
         "host/apple/src/abi/exports.rs: exact_route_part",
         "host/apple/src/abi/exports.rs: exact_row_reuse",
         "host/apple/src/abi/exports.rs: exact_scheme",

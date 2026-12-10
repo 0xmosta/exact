@@ -348,6 +348,7 @@ impl<D: DataSource> Bridge<D> {
     pub(super) fn launch(&self) -> exact_runner::time::Launch {
         exact_runner::time::Launch {
             clock: self.live_clock.map(|wall| wall()),
+            start: self.launch.is_none(),
             ..self.launch_facts.clone()
         }
     }

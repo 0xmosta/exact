@@ -1400,6 +1400,19 @@ fn check_root(
             ));
         }
     }
+    // @ref LLP 1038 D5 — the app's own launch location, read from the root's states.
+    if let Some(r) = &file.routes {
+        for field in r.fields.iter().filter(|f| f.name == "launch") {
+            let scope = types.component_scope(&expanded.root, &types.components[0]);
+            sink.keep_unit(routes::launch(
+                r,
+                field,
+                &expanded.root,
+                &scope,
+                &types.shapes,
+            ));
+        }
+    }
     let scope = types.component_scope(&expanded.root, &types.components[0]);
     let root = &file.components[0];
     uses::check_uses(&root.view, &scope, types, file, sink);

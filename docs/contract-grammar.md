@@ -137,7 +137,7 @@ color-profile = "color-profile" "--" IDENT style-line ;  (* CSS's @color-profile
 font          = "font" STRING ( "=" STRING NL | block(font-face) ) ;
 font-face     = NUMBER [ NUMBER ] [ "italic" ] "=" STRING NL ;  (* a weight, or a variable face's range *)
 sound         = "sound" STRING NL ;
-routes        = "routes" IDENT { attribute } block(route-row) ;
+routes        = "routes" IDENT { attribute } block(route-row) ;  (* external=, fallback=, launch=(…) *)
 route-row     = [ "tab" ] IDENT STRING { attribute } NL [ route-children ]
               | "notfound" { attribute } NL ;
 route-children = INDENT route-row { route-row } DEDENT ;
@@ -152,6 +152,20 @@ redirected to `fallback=` once in the router, while normal app launch and
 internal navigation are unaffected. Route admission reduces blast radius and is
 not an authorization boundary; sensitive screens must still authorize actions in
 place.
+
+`routes <slot> launch=(<expression>)` names where a launch that no link, page or
+window named opens: a location string, such as `path("thread", selected)`, or
+`""` for the start (`start_url`, else `/`; LLP 1038 D5). It is read once, before
+the router is filled, from the root's states alone, each as it boots (its stored
+value, else its initializer's): a derive, a resource, the router, or a state
+whose initializer reads the router is refused (`type-initializer-scope`), as is
+a value that is not a string (`type-route-launch`). A link, a notification, a
+reload's carried router, a window other than the first and a web page keep
+their own location. A value no route but `notfound` matches, or one that
+fails, opens the start and journals one line. The place opens as a link's
+does: a folded split shows it, not the list. A state whose meaning a new
+version changed is migrated in the expression, which reads the states the
+installed version stored.
 
 A `source` is one HTTP request the runner makes for a `resource` or a `send`
 of its name ([Declared sources](contract-for-agents.md#declared-sources)): `url`
@@ -1862,8 +1876,9 @@ web page reloads its current URL in the same profile, keeping Back and Forward
 entries; each separate test starts with an isolated history. A native app
 relaunches on the same scratch store with a fresh navigation stack. On Linux,
 Windows, macOS and iOS, a path or app scheme `--url` supplies the launch
-location. Without one, the host uses its no-link cold launch location: the
-manifest's `start_url` on Apple (`/` by default), `/` on Linux and Windows.
+location. Without one, the host uses its no-link cold launch location: where the
+routes' `launch=` names, else the manifest's `start_url` on Apple (`/` by
+default), `/` on Linux and Windows.
 An HTTP(S) `--url` selects a development
 server and does not override that launch location. A leading `at` changes
 only the test's first launch, not the native reload destination. On every

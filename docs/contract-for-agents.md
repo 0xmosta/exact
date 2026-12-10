@@ -5807,6 +5807,28 @@ On Apple, a launch that no link starts opens at the manifest's `start_url`
 builds bake it in. Linux and Windows open at `/` without a launch location.
 A launch that a link starts opens where the link goes.
 
+To reopen where the person left off, name the place on the `routes` line from
+states the app persists, read synchronously from the store before the first
+frame (LLP 1038 D5):
+
+```
+routes nav launch=(open and selected != "" ? path("thread", selected) : "")
+  inbox "/"
+    thread "/conversations/:id"
+component App
+  state selected = "" persist
+  state open = false persist
+```
+
+The app keeps `selected` and `open` as the person moves, and the expression
+decides where a launch that no link, notification or window named opens; `""`
+opens the start. It reads only the root's states, each its stored value or
+else its initializer's, never a derive, a resource or the router. A link, a
+reload's carried router, a window other than the first and a web page keep
+their own location, and a value no route matches opens the start, so a new
+version that changed its routes reads the old states and decides in the
+expression. On iOS the place shows as a link's does, on top of a folded split.
+
 For a custom scheme, declare `protocol_handlers` in `app.json`, for example
 `[{"protocol":"web+notes","url":"/open?u=%s"}]`. The Apple hosts and Android
 register that scheme. An incoming `web+notes://auth/callback#done` reaches `/open` with
@@ -5941,7 +5963,7 @@ On a tab’s keyed route the value must be the literal `"split"`, `"none"` or a 
 width such as `"280"`, or absent.
 To offer both presentations, declare two tabs or two routes. An untabbed route
 can also bind the value. A column width is a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first).
-On iOS, a launch that opens at the manifest's `start_url` (no link started it) shows the list when the split is
+On iOS, a launch that opens at the manifest's `start_url` (no link or `launch=` named another place) shows the list when the split is
 folded, even if `start_url` is a detail. Beside the list the detail is shown with its row selected.
 UIKit keeps the tab bar and collapses the columns in a compact window.
 It also works on an untabbed first route. UIKit chooses the column
@@ -9623,7 +9645,8 @@ clock starting over, so a test shows what persists; the web reloads its current
 URL, including its agent launch facts; on Linux, Windows, macOS and iOS a
 native app reopens at the drive's path or app scheme `--url`, otherwise at
 its no-link cold launch location:
-the manifest's `start_url` on Apple, `/` on Linux and Windows; an HTTP(S)
+where the routes' `launch=` names, else the manifest's `start_url` on Apple,
+`/` on Linux and Windows; an HTTP(S)
 `--url` selects a development server, not a launch location. Native reload
 builds a fresh navigation stack; `at` changes only the first launch, so
 assert a detail-route launch before reloading. Android's APK reader opens

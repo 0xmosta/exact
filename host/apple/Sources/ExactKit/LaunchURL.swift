@@ -12,6 +12,14 @@ import CExact
 import Foundation
 import UniformTypeIdentifiers
 
+/// Where a launch opened, which a split folded at its first frame shows (LLP 1127 D4).
+package enum OpenedAt {
+    /// The manifest's start location, which no act or link chose.
+    case start
+    /// A place a link or the routes' `launch=` named (LLP 1038 D5).
+    case named
+}
+
 extension ExactSession {
     /// @ref LLP 1038 D8/D11 — pre-boot URLs are launch facts; the adapter consumes development links first.
     @discardableResult public func openURL(_ url: URL) -> Bool {
@@ -119,10 +127,14 @@ extension ExactSession {
     nonisolated(unsafe) static var startLocation = ExactEnv.appMetadata["ExactStartURL"] as? String
 
     /// A launch no link started opens at the start location, on either
-    /// boot. A session already booted is not navigated: a restart (the dev
-    /// menu's) boots again at the launch location the bridge keeps.
+    /// boot, unless the routes' `launch=` names a place (LLP 1038 D5). A
+    /// session already booted is not navigated: a restart (the dev menu's)
+    /// boots again at the launch location the bridge keeps.
     func openStartLocation() {
-        if !booted, launchLocation == nil, let start = Self.startLocation { openedAtStartLocation = openIncoming(start, external: false) }
+        if !booted, launchLocation == nil, let start = Self.startLocation {
+            runtime.start(Self.incoming(start))
+            openedAt = .start
+        }
     }
 
     /// Strips `_exact_share` from non-claim incoming URLs so external links
@@ -176,6 +188,7 @@ extension ExactSession {
             if launchLocation == nil {
                 runtime.launch(external ? location : "\0" + location)
                 launchLocation = location
+                openedAt = .named
             } else {
                 pendingLaunchLocations.append(location)
             }

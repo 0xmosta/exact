@@ -968,7 +968,7 @@ package final class Runtime {
     /// Whether the route table declares one location besides `notfound` (LLP 1115.000 D5.1);
     /// `nil` while the runtime is busy.
     package func routeOneLocation() -> Bool? {
-        on(busy: nil) { exact_route_one_location(rt) != 0 }
+        on(busy: nil) { exact_route_facts(rt) & 1 != 0 }
     }
     /// The location of the visit beneath the route keyed `key` on its stack,
     /// `nil` for a stack's root or a key that names no visit (LLP 1115 D5).

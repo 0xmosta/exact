@@ -58,6 +58,10 @@ pub struct Bridge<D: DataSource> {
     wake: Option<(crate::executor::WakeFn, *mut c_void)>,
     no_io_waker: Option<without_io::NoIoWaker>,
     launch: Option<String>,
+    /// The manifest's `start_url` (`set_launch_location`): where a boot opens
+    /// when no link or window gave a location and the routes' `launch=`
+    /// names none (LLP 1038 D5).
+    start: Option<String>,
     /// Whether motion an author's commit begins waits for the first presented
     /// frame (LLP 1003.001 D7): every host booted here takes it.
     start_on_frame: bool,
@@ -136,6 +140,7 @@ impl<D: DataSource> Bridge<D> {
             wake: None,
             no_io_waker: None,
             launch: None,
+            start: None,
             start_on_frame: false,
             app_module: crate::app_module::Later::new(),
             app_call: None,
@@ -179,21 +184,6 @@ impl<D: DataSource> Bridge<D> {
         };
         exact_route::protocol_location_of(href, protocol, template)
             .map_or(0, |location| self.emit(location))
-    }
-
-    /// A pre-boot location; a live session receives dispatch kind 14 or 72 instead.
-    /// A leading NUL marks an internal launch (`start_url`, named window); any
-    /// other pre-boot location is an external entry (LLP 1038 D8).
-    pub fn set_launch_location(&mut self, len: usize) {
-        if self.host.is_none() && self.launch.is_none() {
-            let raw = String::from_utf8_lossy(&self.input[..len.min(self.input.len())]);
-            let (loc, external) = match raw.strip_prefix('\0') {
-                Some(s) => (s.to_owned(), false),
-                None => (raw.into_owned(), true),
-            };
-            self.launch = Some(loc);
-            self.launch_facts.external_launch = external;
-        }
     }
 
     /// Explicit authored region, used by every subsequent fresh/candidate boot.
@@ -820,7 +810,7 @@ impl<D: DataSource> Bridge<D> {
                 self.compat,
                 self.delivery,
                 delivery,
-                self.launch.as_deref().unwrap_or("/"),
+                self.launch_location(),
                 self.start_on_frame,
                 self.region,
                 None,

@@ -36,6 +36,36 @@ pub(super) struct PreparedHost<D: DataSource> {
 }
 
 impl<D: DataSource> Bridge<D> {
+    /// A pre-boot location; a live session receives dispatch kind 14 or 72 instead.
+    /// A leading U+0001 marks the manifest's `start_url`, which the routes'
+    /// `launch=` may replace (LLP 1038 D5); a leading NUL an internal launch
+    /// (a named window); any other location is an external entry (LLP 1038 D8).
+    pub fn set_launch_location(&mut self, len: usize) {
+        if self.host.is_some() {
+            return;
+        }
+        let raw = String::from_utf8_lossy(&self.input[..len.min(self.input.len())]);
+        if let Some(start) = raw.strip_prefix('\u{1}') {
+            self.start = Some(start.to_owned());
+        } else if self.launch.is_none() {
+            let (loc, external) = match raw.strip_prefix('\0') {
+                Some(s) => (s.to_owned(), false),
+                None => (raw.into_owned(), true),
+            };
+            self.launch = Some(loc);
+            self.launch_facts.external_launch = external;
+        }
+    }
+
+    /// Where a boot launches: the location a link or window gave, else the
+    /// start (LLP 1038 D5).
+    pub(super) fn launch_location(&self) -> &str {
+        self.launch
+            .as_deref()
+            .or(self.start.as_deref())
+            .unwrap_or("/")
+    }
+
     pub(super) fn install_presence(
         &self,
         host: &mut crate::host::Host<D>,
@@ -379,7 +409,7 @@ impl<D: DataSource> Bridge<D> {
                 self.compat,
                 self.delivery,
                 None,
-                self.launch.as_deref().unwrap_or("/"),
+                self.launch_location(),
                 self.start_on_frame,
                 self.region,
                 None,

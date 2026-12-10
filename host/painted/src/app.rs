@@ -855,6 +855,10 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
         }),
         place: Some(place.clone()),
         external_launch: config.launch_external && cold_share.is_none(),
+        // No argument, intent or document named a location (LLP 1038 D5).
+        start: !config.launch_external
+            && config.launch_documents.is_empty()
+            && cold_share.is_none(),
         module_target: Some(module_target),
         boot_roster: true,
         bound_extensions,

@@ -71,7 +71,7 @@ extension SplitIOSTests {
         ExactSession.startLocation = "/book/North"
         defer { ExactSession.startLocation = was }
         let session = try boot("SPLIT_TABS")
-        XCTAssertTrue(session.openedAtStartLocation)
+        XCTAssertEqual(session.openedAt, .start)
         let columns = try split(session), agent = Agent(session: session)
         until("collapsed") { columns.controller.isCollapsed && !agent.nativeInFlight() }
         XCTAssertFalse(columns.nested, "the list on top")
@@ -82,10 +82,9 @@ extension SplitIOSTests {
     func testALaunchALinkStartedShowsATabsDetailWhenCompact() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
         let session = try boot("SPLIT_TABS", link: "/book/North")
-        XCTAssertFalse(session.openedAtStartLocation)
+        XCTAssertEqual(session.openedAt, .named)
         let columns = try split(session), agent = Agent(session: session)
         until("the book on top of the list") { columns.controller.isCollapsed && columns.nested && !agent.nativeInFlight() }
-        XCTAssertFalse(columns.startDetailUnchosen)
     }
 }
 #endif

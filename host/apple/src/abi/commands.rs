@@ -108,14 +108,14 @@ impl<D: DataSource> Bridge<D> {
         )
     }
 
-    /// `exact_route_one_location`: whether the plan's route table declares
-    /// one location besides `notfound` (LLP 1115.000 D5.1).
-    pub fn route_one_location(&self) -> u32 {
-        u32::from(
-            self.host
-                .as_ref()
-                .is_some_and(|h| h.runner().route_one_location()),
-        )
+    /// `exact_route_facts`: bit 0 when the plan's route table declares one
+    /// location besides `notfound` (LLP 1115.000 D5.1), bit 1 when the app's
+    /// `launch=` named where the running boot opened (LLP 1038 D5).
+    pub fn route_facts(&self) -> u32 {
+        self.host.as_ref().map_or(0, |h| {
+            let runner = h.runner();
+            u32::from(runner.route_one_location()) | u32::from(runner.launch_named()) << 1
+        })
     }
 
     /// Dispatch kind 72: external warm navigation (universal link, custom

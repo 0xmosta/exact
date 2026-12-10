@@ -287,9 +287,9 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         // The list column's ground follows the style, which an embedder may change in place (LLP 1127 D3)
         let material: Bool
     }
-    /// Whether the detail is the launch's start location, which no act or link chose, and N1 has not shown yet: the
-    /// split's first collapse then keeps it behind the list (LLP 1127 D4). Set by the host at the launch's install.
-    var startDetailUnchosen = false
+    /// The column the split's first collapse shows while the launch's detail has not shown yet (LLP 1127 D4), set by
+    /// the host at the launch's install (`launchTop(_:routes:)`); nil when UIKit's proposal stands.
+    var launchTop: UISplitViewController.Column?
     /// The questions UIKit is asking the delegate before it collapses or expands, nested ones included (`adapting`).
     private var questionDepth = 0
     /// The split's transition coordinator when UIKit last asked a question: UIKit moves N1 between the columns after
@@ -1007,7 +1007,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         _ = supplementaryPop()
         mayRest()
         // A trailing column has shown beside the list, so the next fold follows UIKit's proposal
-        if startDetailUnchosen, !adapting, !controller.isCollapsed, detail.viewIfLoaded?.window != nil { startDetailUnchosen = false }
+        if launchTop != nil, !adapting, !controller.isCollapsed, detail.viewIfLoaded?.window != nil { launchTop = nil }
         let now = Showing(collapsed: controller.isCollapsed, mode: controller.displayMode,
                           nested: detailNested, supplementaryNested: supplementaryNested, material: material)
         guard now != told else { return }
@@ -1095,6 +1095,18 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
 
     // Collapsed, the detail is on top while N1 holds a route (LLP 1127 D3's
     // answer), wherever a presentation over the split was opened from.
+    /// The column a split installed with `routes` routes shows on top at its launch's first collapse (LLP 1127 D4):
+    /// the list over the start location's detail, which no act or link chose, so it shows once the split expands, as
+    /// after a fold UIKit answered with the list (D12); the detail a link or the routes' `launch=` named, which a link's
+    /// reveal owes (D14, LLP 1038 D5). UIKit proposes the list for a split installed expanded in a compact window.
+    static func launchTop(_ session: ExactSession?, routes: Int) -> UISplitViewController.Column? {
+        guard routes > 1, let session, session.firstDrawMs == nil else { return nil }
+        return switch session.openedAt {
+        case .start: .primary
+        case .named: .secondary
+        case nil: nil
+        }
+    }
     func splitViewController(_ svc: UISplitViewController,
                              topColumnForCollapsingToProposedTopColumn proposedTopColumn: UISplitViewController.Column) -> UISplitViewController.Column {
         // Collapsing, each column's own transition ends in leading-to-trailing order
@@ -1112,18 +1124,17 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         #else
         let resultsInFront = false
         #endif
-        // The start location's detail stays behind the list at the launch's first collapse, as after a fold UIKit
-        // answered with the list (D12): no act or link chose it, so it shows once the split expands
-        let startsOnList = startDetailUnchosen
-        startDetailUnchosen = false
+        // The launch's first collapse shows what the launch chose (`launchTop`), whichever column UIKit proposes
+        let launchTop = self.launchTop
+        self.launchTop = nil
         let cols = partition(stack)
         let top: UISplitViewController.Column
-        if resultsInFront || startsOnList || (cols.middle == nil && cols.detail.isEmpty) {
+        if resultsInFront || launchTop == .primary || (cols.middle == nil && cols.detail.isEmpty) {
             top = .primary
         } else if cols.middle != nil && cols.detail.isEmpty {
             top = .supplementary
         } else {
-            top = proposedTopColumn
+            top = launchTop ?? proposedTopColumn
         }
         #if os(iOS)
         if paired {

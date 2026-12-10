@@ -154,6 +154,10 @@ pub struct Launch {
     /// custom scheme, push tap, shortcut, CLI argument, or non-root web URL;
     /// LLP 1038 D8), so the route table's `external=` policy governs it.
     pub external_launch: bool,
+    /// No link, page, window or restored state named the launch location:
+    /// the host passed its start (`start_url`, else `/`), which the routes'
+    /// `launch=` may replace (LLP 1038 D5).
+    pub start: bool,
     /// The platform's layout direction, on a host where it is fixed for the
     /// process and governs a direction the author left unsaid (AppKit's
     /// `NSApp.userInterfaceLayoutDirection` on the Mac): the document's
@@ -230,6 +234,7 @@ impl Launch {
         window_name: None,
         rooted: false,
         external_launch: false,
+        start: false,
         direction: None,
         natural_text: false,
         faults: None,
@@ -286,6 +291,7 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
         window_name: launch.window_name,
         rooted: launch.rooted,
         external_launch: launch.external_launch,
+        start: launch.start,
         direction: launch.direction,
         natural_text: launch.natural_text,
         faults: launch.faults,
@@ -409,6 +415,12 @@ pub(crate) fn launch_rooted() -> bool {
 /// Whether a boot under [`launching_with`] arrived from an external entry.
 pub(crate) fn launch_external() -> bool {
     LAUNCH.with(|l| l.borrow().external_launch)
+}
+
+/// Whether a boot under [`launching_with`] launches where no link, page or
+/// window named (LLP 1038 D5).
+pub(crate) fn launch_start() -> bool {
+    LAUNCH.with(|l| l.borrow().start)
 }
 
 /// The platform's layout direction, when a boot under [`launching_with`] was told.

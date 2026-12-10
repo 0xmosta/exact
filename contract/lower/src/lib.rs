@@ -727,6 +727,10 @@ fn lower_body(
             l.b.set_slot_init(l.slots[i], code);
         }
     }
+    if let Some(launch) = file.routes.as_ref().and_then(routes::launch) {
+        let code = l.expr_code(&launch.value, &scope, 0)?;
+        l.b.set_slot_init(l.slots[0], code);
+    }
     for (i, d) in root.derives.iter().enumerate() {
         let code = l.expr_code(&d.expr, &scope, 0)?;
         l.b.set_derive_body(l.derives[i], code);
