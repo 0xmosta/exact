@@ -7,6 +7,7 @@ import { availableParallelism, homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { appleAssets, appleAssetCatalogInventory, rasterIconAssets, iosAssets, plistFile } from './assets.mjs';
 import { simulators } from './devices.mjs';
+import { appleRustLinkArgs, appleXcodeLinkSetting } from './link.mjs';
 import { encodePng } from '../../scripts/png.mjs';
 
 const read = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...opts });
@@ -612,7 +613,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
  *  `tests/DocumentWindowMenuChecks.swift` in place of its `app.run()`, linked against the test build's products in
  *  `bin` as `MenuFocus.app`, and the two plans the checks boot, a root that removes Enter Full Screen and one that
  *  does not. Throws with the failing tool's output. */
-async function buildMenuAdapter(pkg, dir, bin, env) {
+async function buildMenuAdapter(pkg, dir, bin, env, nativeLibs = []) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   // Loaded here: `scripts/affected.mjs` imports this file, and `intents.mjs` loads `scripts/app.mjs`, which changes
@@ -657,7 +658,7 @@ async function buildMenuAdapter(pkg, dir, bin, env) {
   const objects = readdirSync(bin).filter(name => name.endsWith('.o')).map(name => resolve(bin, name));
   run('xcrun', ['libtool', '-static', '-o', modules, ...objects]);
   run('xcrun', ['swiftc', ...swiftPMImports({ pkg, binDir: bin, sdkName: 'macosx' }),
-    '-L', env.EXACT_LIB_DIR, `-l${env.EXACT_LIB}`, '-lc++', '-lsqlite3', entry, modules, '-o', resolve(bundle, 'MacOS/ExactMac')]);
+    '-L', env.EXACT_LIB_DIR, `-l${env.EXACT_LIB}`, '-lc++', '-lsqlite3', ...appleRustLinkArgs(nativeLibs), entry, modules, '-o', resolve(bundle, 'MacOS/ExactMac')]);
   rmSync(modules);
 }
 
@@ -679,7 +680,7 @@ async function buildMenuAdapter(pkg, dir, bin, env) {
  *  The Canvas 2D GPU module (`canvasGpu`) is loaded only in its own
  *  tests' process: loaded, every canvas draws on the GPU. `only`, when
  *  given, names the classes to run. */
-export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
+export async function macTests(pkg, scratch, env, canvasGpu, only = null, nativeLibs = []) {
   const listed = read('swift', ['test', '--skip-build', '--list-tests', '--scratch-path', scratch], { cwd: pkg, env });
   if (listed.status !== 0) throw new Error(`swift test --list-tests failed: ${listed.stderr}`);
   const classes = chosen([...new Set(listed.stdout.match(/^ExactKitTests\.\w+(?=\/)/gm) ?? [])], only, 'macOS');
@@ -725,7 +726,7 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
   for (const group of alone) await one(group);
   if (classes.includes(menuAdapterClass)) {
     const adapter = resolve(scratch, 'menu-adapter');
-    try { await buildMenuAdapter(pkg, adapter, bin, env); } catch (error) { console.error(`host/apple: the menu adapter did not build\n${error.message}`); }
+    try { await buildMenuAdapter(pkg, adapter, bin, env, nativeLibs); } catch (error) { console.error(`host/apple: the menu adapter did not build\n${error.message}`); }
     alone.push([menuAdapterClass]);
     // The directory is `one`'s argument and not a variable it closes over: assigned here, such a variable read
     // undefined in `one` in every whole run on Bun 1.4.2 (not with `BUN_JSC_useDFGJIT=0`).
@@ -756,10 +757,10 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
  *  run's xcodebuild shuts its destination down to test on clones, so such a simulator is booted
  *  again after the last run. */
 export async function iosTestRuns({ pkg, derived, destination, udid, deviceType, env, canvasGpu, hostSource, triple, runApple, run,
-  booted = false, only = null, testingDevices = TESTING_DEVICES, hingeFactory }) {
+  booted = false, only = null, testingDevices = TESTING_DEVICES, hingeFactory, nativeLibs = [] }) {
   // Build without code coverage, which the package's generated scheme turns on: instrumented tests
   // write tens of megabytes of profiles per run, and nothing in Exact reads them
-  runApple('xcodebuild', ['build-for-testing', '-scheme', 'Exact-Package', '-destination', destination, '-derivedDataPath', derived, '-enableCodeCoverage', 'NO'], { cwd: pkg, stdio: 'inherit', env });
+  runApple('xcodebuild', ['build-for-testing', '-scheme', 'Exact-Package', '-destination', destination, '-derivedDataPath', derived, '-enableCodeCoverage', 'NO', ...appleXcodeLinkSetting(nativeLibs)], { cwd: pkg, stdio: 'inherit', env });
   const products = resolve(derived, 'Build/Products');
   const bare = withoutPerformanceChecker(products), host = resolve(products, 'ExactTestHost.app');
   rmSync(host, { recursive: true, force: true });

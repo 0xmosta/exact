@@ -6,7 +6,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { plistFile, wrapFramework, frameworkLayout, frameworkInstallName, singleFramework } from './assets.mjs';
 import { WATCH_MINIMUM_OS, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
-import { assertCapabilityFrameworks, compiledTargets, deploymentTargets, stripProductionExecutable } from './link.mjs';
+import { appleRustLinkArgs, assertCapabilityFrameworks, compiledTargets, deploymentTargets, filterAppleRustLinkFlags, readNativeStaticLibs, stripProductionExecutable } from './link.mjs';
 import { linkedPlanArgs } from '../../scripts/linked-plan.mjs';
 import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
 import { appleLinkArgs } from '../../scripts/package-libraries.mjs';
@@ -255,7 +255,7 @@ export function prepareWidgetCore({ directory, swiftBuildRoot, swiftArgs, swiftc
 export function dropLeftoverCore(bin) {
   for (const directory of [bin, resolve(bin, 'Modules')]) for (const name of ['ExactCore.swiftmodule', 'ExactCore.swiftdoc', 'ExactCore.abi.json', 'ExactCore.swiftsourceinfo', 'ExactCore.o']) rmSync(resolve(directory, name), { recursive: true, force: true });
 }
-export function sharedWidgetCore({ app, prepared, libDir, crate, env, runApple, linkedPlan = null, library = null, reserve = false }) {
+export function sharedWidgetCore({ app, prepared, libDir, crate, env, runApple, linkedPlan = null, library = null, reserve = false, nativeLibs = null }) {
   // `reserve`: the core links reserved room for the plan, keyed by its size (sections.mjs), and placeCoreFramework fits
   // the app's plan into its own copy. A plan edit then neither relinks the core nor changes the framework every importer
   // compiles against, which cost ~33 s of Swift per edit of an app with widgets (expo/exact#477).
@@ -276,7 +276,8 @@ export function sharedWidgetCore({ app, prepared, libDir, crate, env, runApple, 
   }
   const dylib = resolve(bin, 'libExactCore.dylib');
   const archive = resolve(libDir, `lib${crate.replaceAll('-', '_')}.a`);
-  const digest = createHash('sha256').update(readFileSync(archive)).update(linkedPlan?.digest ?? '').update(library?.sha256 ?? '').digest('hex');
+  const rustFlags = filterAppleRustLinkFlags(nativeLibs ?? readNativeStaticLibs(archive) ?? [], library);
+  const digest = createHash('sha256').update(readFileSync(archive)).update(linkedPlan?.digest ?? '').update(library?.sha256 ?? '').update(JSON.stringify(rustFlags)).digest('hex');
   // SwiftPM compiles the whole scratch again when any argument in its plan changes, link arguments included, and the
   // archive and plan sat under the app's own directory: every switch between two widget apps recompiled about 32 s
   // of Swift (expo/exact-build#177). They are linked from fixed paths here instead, copied in when their bytes change.
@@ -301,7 +302,7 @@ export function sharedWidgetCore({ app, prepared, libDir, crate, env, runApple, 
   // SwiftPM tracks neither an external archive nor the linked plan. Invalidate only its link;
   // the objects/module stay incremental, including on a kernel-only edit.
   if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== digest) rmSync(dylib, { force: true });
-  runApple('swift', [...args, ...linkLibrary, ...linkedPlanArgs(stablePlan), '--product', 'ExactCore'], options);
+  runApple('swift', [...args, ...linkLibrary, ...appleRustLinkArgs(rustFlags), ...linkedPlanArgs(stablePlan), '--product', 'ExactCore'], options);
   // Only the extension links the snapshot target. Keeping it out of the shared
   // runtime keeps SwiftUI and WidgetKit out of an ordinary app launch.
   runApple('swift', [...args, ...linkedPlanArgs(stablePlan), '--product', 'ExactSnapshot'], options);

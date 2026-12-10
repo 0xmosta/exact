@@ -178,7 +178,7 @@ export function embedWatch(app, { parent, namespace, device = false, production,
   const release = awaitBuildOutput(app, `${swiftRoot}.lock`, (owner) => console.log(`host/apple: waiting for the watch Swift build of ${owner}`));
   try {
     const prepared = prepareWidgetCore({ directory: resolve(pkg, '.build/widget-core'), swiftBuildRoot: swiftRoot, swiftArgs, triple, platform: 'watchos', device, swiftc });
-    const shared = sharedWidgetCore({ app: watch, prepared, libDir, crate, env: swiftEnv, runApple });
+    const shared = sharedWidgetCore({ app: watch, prepared, libDir, crate, env: swiftEnv, runApple, nativeLibs: baked.nativeLibs ?? [] });
     // A simulator reads entitlements from each link's __TEXT; a device from the signature, under the profile's App ID.
     const group = `group.${watch.id}`, [appProfile, extensionProfile] = signing?.profiles ?? [];
     const keychain = app.manifest.watch?.sync?.secrets?.length > 0

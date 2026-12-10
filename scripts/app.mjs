@@ -3,6 +3,7 @@ export { bindGpuProduct, bakeSelection, gpuModules } from './app-shells.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
 import { keptForBake } from './kept-crates.mjs';
 import { capturePrivacyManifest } from '../host/apple/privacy.mjs';
+import { extractNativeStaticLibs, readNativeStaticLibs, resolveArchiveNativeLibs } from '../host/apple/link.mjs';
 import { appleMetadataProblem, vendorPlistProblems } from '../host/apple/plist.mjs';
 import { appleImplementations } from '../js/bake/src/typescript.mjs';
 import { webHostFiles, hostModuleSources, MODULE_PRELUDE } from '../host/web-js/glue.mjs';
@@ -1300,7 +1301,7 @@ export function buildBake(app, platform, target, options = {}) {
   // logic to determinism lints; the gpu-dev loop runs them in its preceding check.
   if(app.manifest.game&&(options.profile??'')!=='gpu-dev')lintGame(app.dir,app.manifest.game,{env});
   const gpuPackage=(pkg)=>pkg.id===graph.surface?.id||graph.modules.some((m)=>m.id===pkg.id), moduleProducts={}, preparedProducts=new Map();
-  let generatedInputs = {products:[], watchedDirectories:[]};
+  let generatedInputs = {products:[], watchedDirectories:[]}, archiveStderr = '';
   delete env.EXACT_GPU_PRODUCT; delete env.EXACT_GPU_MODULES; delete env.EXACT_GPU_WEB_PRODUCTS; delete env.EXACT_BAKE_INPUTS; delete env.EXACT_BAKE_WHOLE_LOCK; delete env.EXACT_UPDATE_TRUST_GATE;
   if (options.part && !bindGpuProduct(options.profile, env.EXACT_UPDATE_TRUST) && graph.surface) {
     const extension = target.includes('apple') ? 'dylib' : target.includes('windows') ? 'dll' : 'so';
@@ -1352,16 +1353,21 @@ export function buildBake(app, platform, target, options = {}) {
     const compile = () => {
       const shared = archive && env.EXACT_BAKED && !existsSync(resolve(app.dir,'data/Cargo.toml')) && env.CARGO_TARGET_DIR ? compiledBakeDir(env.EXACT_BAKED, resolve(env.CARGO_TARGET_DIR,'bake-compiled')) : null;
       const built = android ? buildAndroidBake(app,pkg,target,env,at.workspace,outputs,options.androidPayload(),(cargoEnv,recover) => buildCommand('cargo',args,at,cargoEnv,'inherit',recover),profile) :
-        {result:buildCommand('cargo',args,at,shared?{...env,EXACT_BAKED:shared}:env,'inherit')};
-      return { dir: built.dir, output: built.result.stdout.split('\n').filter(Boolean).map(line => ({...JSON.parse(line), cargo})) };
+        {result:buildCommand('cargo',archive?[...args,'--','--print','native-static-libs']:args,at,shared?{...env,EXACT_BAKED:shared}:env,'inherit')};
+      return { dir: built.dir, stderr: built.result.stderr ?? '', output: built.result.stdout.split('\n').filter(Boolean).map(line => ({...JSON.parse(line), cargo})) };
     };
-    let { dir, output } = compile();
+    let { dir, stderr, output } = compile();
     const lockRead = hasBuild ? lockReadingUnits(output, at.workspace, cargo.metadata, cargoLockPaths(app.dir, at.workspace, env), pkg.id) : null;
     if (hasBuild && (lockRead !== null) !== (env.EXACT_BAKE_WHOLE_LOCK === '1')) {
       if (lockRead !== null) env.EXACT_BAKE_WHOLE_LOCK = '1'; else delete env.EXACT_BAKE_WHOLE_LOCK;
       if (linked) env.EXACT_BAKED = bakeLinked();
-      ({ dir, output } = compile());
+      ({ dir, stderr, output } = compile());
     }
+    if (archive && !extractNativeStaticLibs(output, stderr).found) {
+      const a = output.find(m => m.reason === 'compiler-artifact' && m.package_id === pkg.id && m.target?.name === unit.name && m.fresh)?.filenames?.find(f => f.endsWith('.a'));
+      if (a && existsSync(a) && readNativeStaticLibs(a) === null) { rmSync(a, { force: true }); ({ dir, stderr, output } = compile()); }
+    }
+    if (archive) archiveStderr = stderr;
     messages.push(...output); roots.push({package:pkg.id,name:unit.name});
     recordInputs(output, { wholeLock: env.EXACT_BAKE_WHOLE_LOCK === '1', lockReaders: lockRead?.files ?? [], lockReaderPackages: lockRead?.packages ?? [] });
     if (dir) env.EXACT_BAKED = dir;
@@ -1394,6 +1400,8 @@ export function buildBake(app, platform, target, options = {}) {
     return {products:messages.filter(m=>m.reason==='compiler-artifact' && bakeSelection(graph,'gpu').some(pkg=>pkg.id===m.package_id)).flatMap(m=>m.filenames).map(f=>preparedProducts.get(f)??f)};
   }
   const receipt=completeBuild(app,platform,target,graph,messages,roots,env,preparedProducts,generatedInputs,privacyManifests,started,options.captureBake);
+  const staticlib = apple && receipt.products.find(p => p.path.endsWith('.a'));
+  if (staticlib) receipt.nativeLibs = resolveArchiveNativeLibs({ archive: staticlib.path, sha256: staticlib.sha256, messages, stderr: archiveStderr, builders: receipt.binary.configuration.builders });
   kept.finish();
   if (options.record !== false) writeFileSync(resolve(env.EXACT_BAKE_OUTPUT,`${platform}-${target}.build.json`),stringifyExactJson(receipt)+'\n');
   options.capture?.(receipt);
