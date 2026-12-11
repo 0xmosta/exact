@@ -12,7 +12,9 @@ UIKit can clip the old wrap of a native list subtitle for several frames after a
 
 The adaptive popover fills the allocation UIKit gives it. Its orange guides reach the edges of the presentation while the header and scroll content clear the insets. The panes draw the hinge from the native division region in window coordinates.
 
-The keyboard's translucent composer is a glass capsule around a transparent editor. The transcript reserves the composer's measured height and lets UIKit dismiss the keyboard interactively.
+Both popovers lay out their scrollers inside the space UIKit gives them. The Keep popover's point dimensions request the size of the whole presentation.
+
+The keyboard's translucent composer is a glass capsule around a transparent editor. The transcript reserves the composer's measured height, keeps its end in view during keyboard layout, and lets UIKit dismiss the keyboard interactively.
 
 ### Needed
 

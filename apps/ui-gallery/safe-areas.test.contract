@@ -94,15 +94,17 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   expect tree missing "safe-row-20"
   expect no failures
 
-test "the keyboard demo dismisses the keyboard from an empty composer and can focus it again" on ios
+test "the keyboard demo follows the last message and its close button ends editing" on ios
   at "/demo/safe-areas/keyboard"
   await keyboard overlap
   expect focused "safe-message"
+  expect layout "safe-message-row-8" bottom <= layout "safe-keyboard-composer" top
   tap "safe-dismiss-keyboard"
   await keyboard no overlap
   tap "safe-message"
   await keyboard overlap
   expect focused "safe-message"
+  expect layout "safe-message-row-8" bottom <= layout "safe-keyboard-composer" top
 
 // A scenario's address opens it over its section's page, cold or delivered while another section shows, and a section
 // chosen while a scenario shows replaces the section and its scenario. The browser keeps the scenario's entry, as it

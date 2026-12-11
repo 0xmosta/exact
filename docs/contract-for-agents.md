@@ -6470,7 +6470,12 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   or pops a route, waits up to two seconds for UIKit to finish it, its answer's
   `then` included. A reply with `settled: false, reason: "transition"` says the
   transition had not ended, or Exact had not followed it yet. `--timing platform`
-  leaves that to `clock settle`.
+  leaves that to `clock settle`. Use `text role="heading" aria-level=2` in the
+  route's `header` for a title that stays inline as the sheet scrolls.
+- On iOS, point-valued `width` and `height` on a `navigationPresentation="popover"`
+  route request UIKit's presentation size. Exact lays out the route in the space
+  UIKit grants inside the popover's safe area. Use `scroll flex=1 min-height=0`
+  beneath the header when the content can be taller than that space.
 - A full-screen route (`navigationPresentation="fullscreen"`) that paints nothing
   stands on the platform's background. One whose author wrote a `background-color`
   (`transparent` included) or a `background-image` stands on nothing else: the page it
@@ -8130,7 +8135,9 @@ its field has the focus, whatever the root says; on the page, `overlays-content`
 lifts the toolbar onto them and `resizes-content` ends the page there. Because it lifts
 the authored row without painting a full-width strip of its own, author a floating glass
 capsule directly inside it (for example a transparent toolbar holding a pill with
-`backgroundMaterial="glass"` and `border-radius`).
+`backgroundMaterial="glass"` and `border-radius`). Use `scrollFollowEnd=true` on
+the transcript to keep its newest message in view as the keyboard opens if the
+reader was already at the end.
 On iOS and Android a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard

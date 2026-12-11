@@ -748,6 +748,7 @@ package protocol ModalHosting: AnyObject {
     func drainRetiredForBackground()
     #if os(iOS)
     func statusBarChanged()
+    func popoverBlock(for routeID: UInt32, size: CGSize) -> HostBlock?
     /// Fitted-sheet publication decision for route `routeID` (LLP 1123 D7).
     func fittedPublication(for routeID: UInt32, view: UIView, block: CGRect) -> FittedPublication?
     /// Restore any consumed fitted publication flags when `exact_host_covers` is refused.
@@ -1044,6 +1045,7 @@ package final class NoModals: ModalHosting {
     package func drainRetiredForBackground() {}
     #if os(iOS)
     package func statusBarChanged() {}
+    package func popoverBlock(for routeID: UInt32, size: CGSize) -> HostBlock? { nil }
     package func fittedPublication(for routeID: UInt32, view: UIView, block: CGRect) -> FittedPublication? { nil }
     package func rollbackFittedPublications() {}
     package func commitFittedPublications() {}
