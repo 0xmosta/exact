@@ -281,22 +281,48 @@ final class TextPlaceIOSTests: XCTestCase {
 
     func testFirstSpringRewrapDissolvesFromTheVisibleCoverage() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "Core Animation draws the dissolve in a scene's window") }
-        let words = Array(repeating: "MMMMMM", count: 6).joined(separator: " ")
-        let (p, node) = try paragraph("text-first-dissolve", text: words, height: 180, box: [16, 20, 368, 160])
-        let window = try XCTUnwrap(window)
-        p.viewport.backgroundColor = .white
-        CATransaction.flush()
-        let strip = CGRect(x: 275, y: 20, width: 20, height: 26)
-        let wide = stripDarkness(in: window, area: strip)
-        XCTAssertGreaterThan(wide, 1_000, "the wide line reaches the strip before the resize")
-        stop(p)
-        spring(p, Array(geometry(168, height: 160, top: 20).reversed()))
-        let box = try XCTUnwrap(node.textBoxLayer)
-        let animation = try resize(box)
+        let leading = "MMMMMM "
+        let rest = Array(repeating: "MMMMMM", count: 5).joined(separator: " ")
+        for (reverses, recolors) in [(false, false), (true, false), (false, true)] {
+            let runs = [
+                InlineText(id: 10, parent: 2, props: ["text": leading], style: InlineStyle(), handlers: [], paints: true),
+                InlineText(id: 11, parent: 2, props: ["text": rest], style: InlineStyle(), handlers: [], paints: true),
+            ]
+            let (p, node) = try paragraph("text-first-dissolve", runs: runs, height: 180, box: [16, 20, 368, 160])
+            XCTAssertTrue(node.textRasterLayer is CoverageLayer)
+            let window = try XCTUnwrap(window)
+            p.viewport.backgroundColor = .white
+            CATransaction.flush()
+            let strip = CGRect(x: 275, y: 20, width: 20, height: 26)
+            let wide = stripDarkness(in: window, area: strip)
+            XCTAssertGreaterThan(wide, 1_000, "the wide line reaches the strip before the resize")
+            stop(p)
+            var change = Array(geometry(168, height: 160, top: 20).reversed())
+            if recolors {
+                change.append(["op": "paragraph", "id": 2, "runs": [
+                    ["id": 10, "parent": 2, "paint": true, "props": ["text": leading], "style": ["text_color": [180.0, 0, 0, 255]]],
+                    ["id": 11, "parent": 2, "paint": true, "props": ["text": rest], "style": [:]],
+                ]])
+            }
+            spring(p, change)
+            XCTAssertEqual(node.textRasterLayer is CoverageLayer, !recolors)
+            let box = try XCTUnwrap(node.textBoxLayer)
+            let animation = try resize(box)
 
-        stop(p, at: animation.beginTime + 0.025)
-        XCTAssertGreaterThan(stripDarkness(in: window, area: strip), wide / 3,
-                             "the first dissolve starts with the wide wrap on screen")
+            stop(p, at: animation.beginTime + 0.025)
+            let fading = stripDarkness(in: window, area: strip)
+            XCTAssertGreaterThan(fading, wide / 3, "the first dissolve starts with the wide wrap on screen")
+            XCTAssertLessThan(fading, wide * 9 / 10, "the wide wrap is already fading")
+            if reverses {
+                spring(p, Array(geometry(368, height: 160, top: 20).reversed()))
+                CATransaction.flush()
+                XCTAssertEqual(stripDarkness(in: window, area: strip), fading, accuracy: wide / 10,
+                               "the return starts from the fading glyphs on screen")
+            } else {
+                stop(p, at: animation.beginTime + 0.15)
+                XCTAssertLessThan(stripDarkness(in: window, area: strip), wide / 20, "the outer word clears early in the spring")
+            }
+        }
     }
 
     func testRewrappedPicturesDissolveWholeOutsideTheTravellingBox() throws {
@@ -356,7 +382,36 @@ final class TextPlaceIOSTests: XCTestCase {
             clock.speed = 1
             CATransaction.flush()
         }
-        seek(CACurrentMediaTime())
+        let springStart = CACurrentMediaTime()
+        seek(springStart)
+        let slowedSpring = CASpringAnimation(keyPath: "bounds.size")
+        slowedSpring.isAdditive = true
+        slowedSpring.fromValue = NSValue(cgSize: CGSize(width: 200, height: 0))
+        slowedSpring.toValue = NSValue(cgSize: .zero)
+        slowedSpring.duration = 1
+        slowedSpring.speed = 0.5
+        text.frame.size.width = 168
+        text.box.add(slowedSpring, forKey: "bounds.size")
+        text.box.placeLines(around: ink.bounds, paintedFor: ink.bounds.size)
+        CATransaction.flush()
+        let publication = springStart + 0.08
+        seek(publication)
+        let beforePaint = try XCTUnwrap(text.box.presentation()).bounds.width
+        XCTAssertLessThan(beforePaint, 367, "the box has already started moving when paint arrives")
+        XCTAssertEqual(darkness(), before, accuracy: before / 20, "the old word is visible through the pending clip")
+        publish(168)
+        CATransaction.flush()
+        seek(publication + 0.04)
+        let stillFading = darkness()
+        XCTAssertGreaterThan(stillFading, before / 5, "the late paint still dissolves from the visible word")
+        XCTAssertLessThan(stillFading, before * 9 / 10, "the old word is fading after publication")
+        seek(publication + 0.12)
+        XCTAssertEqual(darkness(), 0, accuracy: before / 20, "the strip clears within 120 ms on the box's clock")
+        XCTAssertGreaterThan(try XCTUnwrap(text.box.presentation()).bounds.width, 168, "the slowed spring is still moving")
+        text.box.removeAllAnimations()
+        paint(368)
+        CATransaction.flush()
+
         func narrowWithoutPaint() throws -> CAPropertyAnimation {
             UIView.animate(withDuration: 0.4, delay: 0, options: .curveLinear) {
                 text.frame.size.width = 168
@@ -700,10 +755,9 @@ final class TextPlaceIOSTests: XCTestCase {
         }
     }
 
-    /// A paragraph's newly wrapped words fade in over the old ones on the
-    /// resize's own timing, in a timed or spring resize, in both directions,
-    /// with either kind of ink.
-    func testRewrappedLinesFadeInOnTheResizeTimingInSpringAndTimedResizes() throws {
+    /// A paragraph's newly wrapped words fade in during a timed or spring resize,
+    /// in both directions and with either kind of ink.
+    func testRewrappedLinesFadeInDuringSpringAndTimedResizes() throws {
         for timed in [false, true] {
             for widening in [true, false] {
                 let from = widening ? 168.0 : 368.0, to = widening ? 368.0 : 168.0
@@ -1210,14 +1264,20 @@ final class TextPlaceIOSTests: XCTestCase {
         assertImmediate(node)
     }
 
-    /// The pixels shown before fade to the new ones on `resize`'s own timing:
-    /// its start, duration, pace and fill, and a curve as far along as the box
-    /// UIKit presents, which checks a spring's fitted curve against UIKit's.
+    /// A timed resize shares its clock and curve with the fade. A spring
+    /// finishes fading before the box settles.
     private func assertFade(_ node: NodeView, _ p: Presenter, following resize: CAPropertyAnimation, from: CGFloat, to: CGFloat,
                             file: StaticString = #filePath, line: UInt = #line) throws {
         let box = try XCTUnwrap(node.textBoxLayer, file: file, line: line)
-        let fade = try XCTUnwrap(box.inks?.animation(forKey: kCATransition) as? CATransition, "the fade", file: file, line: line)
+        let ink = try XCTUnwrap(node.textRasterLayer, file: file, line: line)
+        let transition = sequence(first: ink, next: \.superlayer).prefix { $0 !== node.layer }.lazy
+            .compactMap { $0.animation(forKey: kCATransition) }.first
+        let fade = try XCTUnwrap(transition as? CATransition, "the fade", file: file, line: line)
         XCTAssertEqual(fade.type, .fade, file: file, line: line)
+        if resize is CASpringAnimation {
+            XCTAssertLessThan(fade.duration, resize.duration, file: file, line: line)
+            return
+        }
         XCTAssertEqual(fade.beginTime, resize.beginTime, file: file, line: line)
         XCTAssertEqual(fade.duration, resize.duration, file: file, line: line)
         XCTAssertEqual(fade.speed, resize.speed, file: file, line: line)
@@ -1255,8 +1315,8 @@ final class TextPlaceIOSTests: XCTestCase {
         stop(p, at: animation.beginTime + elapsed)
     }
 
-    /// A fitting scale painted after the resize began fades in where the box
-    /// is; a replacement sentence shows in the frame that starts the
+    /// A fitting scale painted during a resize fades in. A replacement
+    /// sentence shows in the frame that starts the
     /// paragraph's resize.
     func testFittedWordsFadeAndReplacementWordsShowAtOnceInAResize() throws {
         let (p, node) = try paragraph("text-relaid-fit", text: Self.fuji, height: 200, box: [16, 0, 368, 200])
@@ -1285,9 +1345,10 @@ final class TextPlaceIOSTests: XCTestCase {
         spring(p, [["op": "props", "id": 2, "set": ["fitScale": "0.8"]]] + geometry(268))
         p.textRasters.settleVisible([node])
         let box = try XCTUnwrap(node.textBoxLayer)
-        XCTAssertNotNil(box.inks?.animation(forKey: kCATransition), "the same words fitted anew fade in")
+        try assertFade(node, p, following: try resize(box), from: 368, to: 268)
         box.reset()
         try assertUnclipped(box)
+        assertImmediate(node)
     }
 
     /// The resize affects only the clip's geometry, so the ink and cast keep

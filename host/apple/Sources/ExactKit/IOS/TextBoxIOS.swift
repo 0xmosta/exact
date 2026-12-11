@@ -3,7 +3,7 @@ import UIKit
 
 /// UIKit animates a paragraph's box as it does a label's frame. During a
 /// resize the travelling clip holds the existing ink until paint arrives.
-/// The same words then dissolve whole on the resize's own timing
+/// The same words then dissolve whole as the box moves
 /// (LLP 1008 §3, "A paragraph UIKit resizes").
 final class TextBoxLayer: BoxPartLayer {
     /// The layer that clips the paragraph's ink and cast together.
@@ -49,20 +49,29 @@ final class TextBoxLayer: BoxPartLayer {
         // fading would dim the words both share to three quarters halfway
         let fade = CATransition()
         fade.type = .fade
+        let spring = resize is CASpringAnimation
         fade.duration = resize.duration
-        fade.timingFunction = (resize as? CASpringAnimation).map(Self.curve) ?? resize.timingFunction
-        // On the resize's clock while it runs forward, so pixels painted late
-        // join the fade where the box is. Held or reversed by a gesture, the
-        // box gives no fraction to join, and the fade runs from now.
+        fade.timingFunction = resize.timingFunction
+        if spring {
+            // A 120 ms ease-out reaches 95% in 99 ms on the box's clock,
+            // matching SwiftUI's measured rewrap on the Duo
+            let elapsed = resize.speed == 0 ? resize.duration : resize.duration / Double(abs(resize.speed))
+            fade.duration = min(elapsed, 0.12)
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        }
         if resize.speed > 0 {
             fade.beginTime = begin
-            fade.speed = resize.speed
-            fade.timeOffset = resize.timeOffset
-            // The pixels shown before stay through a delay
             fade.fillMode = .backwards
+            if spring {
+                // A delay still holds the old wrap. A running spring starts fading with the paint.
+                if begin <= convertTime(CACurrentMediaTime(), from: nil) { fade.beginTime = 0 }
+            } else {
+                fade.speed = resize.speed
+                fade.timeOffset = resize.timeOffset
+            }
         }
-        // A return before paint starts from the pixels visible through the clip
-        let dissolve = reversedBeforePaint ? self : paintLayer
+        let takesClippedPicture = reversedBeforePaint || (spring && lines?.presentation()?.masksToBounds == true)
+        let dissolve = takesClippedPicture ? self : paintLayer
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in self?.dissolveDidEnd() }
         dissolve.add(fade, forKey: kCATransition)
@@ -144,62 +153,6 @@ final class TextBoxLayer: BoxPartLayer {
             if last.map({ $0.end < end }) ?? true { last = (resize, begin, end) }
         }
         return last.map { ($0.resize, $0.begin) }
-    }
-
-    /// A spring's progress over its duration as the nearest cubic Bézier, the
-    /// only curve a transition takes: x control points from a grid, y control
-    /// points by least squares. Within 0.03 of a spring with no bounce and
-    /// 0.05 of one bouncing by 0.2, whose overshoot the fade cannot show.
-    static func curve(of spring: CASpringAnimation) -> CAMediaTimingFunction {
-        let mass = Double(spring.mass), stiffness = Double(spring.stiffness), damping = Double(spring.damping)
-        let velocity = Double(spring.initialVelocity), duration = spring.duration
-        guard mass > 0, stiffness > 0, duration > 0 else { return CAMediaTimingFunction(name: .linear) }
-        let natural = (stiffness / mass).squareRoot(), ratio = damping / (2 * (stiffness * mass).squareRoot())
-        // The distance left to travel, from 1, setting out toward 0 at `velocity`
-        func left(_ t: Double) -> Double {
-            if abs(ratio - 1) < 1e-6 { return exp(-natural * t) * (1 + (natural - velocity) * t) }
-            if ratio < 1 {
-                let damped = natural * (1 - ratio * ratio).squareRoot()
-                return exp(-ratio * natural * t) * (cos(damped * t) + (ratio * natural - velocity) / damped * sin(damped * t))
-            }
-            let root = (ratio * ratio - 1).squareRoot(), slow = -natural * (ratio - root), fast = -natural * (ratio + root)
-            let share = (-velocity - slow) / (fast - slow)
-            return (1 - share) * exp(slow * t) + share * exp(fast * t)
-        }
-        var samples: [(x: Double, y: Double)] = [], reached = 0.0
-        for i in 0...24 {
-            let x = Double(i) / 24
-            reached = max(reached, min(1, 1 - left(x * duration)))
-            samples.append((x, reached))
-        }
-        var best: (error: Double, points: [Float]) = (.infinity, [0, 0, 1, 1])
-        for x1 in stride(from: 0.0, through: 0.7, by: 0.1) {
-            for x2 in stride(from: 0.0, through: 0.7, by: 0.1) {
-                // The curve's parameter at each sample's x, by bisection
-                let ts = samples.map { sample -> Double in
-                    var low = 0.0, high = 1.0
-                    for _ in 0..<30 {
-                        let t = (low + high) / 2, u = 1 - t
-                        if 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t < sample.x { low = t } else { high = t }
-                    }
-                    return (low + high) / 2
-                }
-                var aa = 0.0, ab = 0.0, bb = 0.0, ar = 0.0, br = 0.0
-                for (sample, t) in zip(samples, ts) {
-                    let u = 1 - t, a = 3 * u * u * t, b = 3 * u * t * t, r = sample.y - t * t * t
-                    aa += a * a; ab += a * b; bb += b * b; ar += a * r; br += b * r
-                }
-                let determinant = aa * bb - ab * ab
-                guard abs(determinant) > 1e-12 else { continue }
-                let y1 = (ar * bb - br * ab) / determinant, y2 = (br * aa - ar * ab) / determinant
-                let error = zip(samples, ts).map { sample, t in
-                    let u = 1 - t
-                    return abs(3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t - sample.y)
-                }.max() ?? .infinity
-                if error < best.error { best = (error, [Float(x1), Float(y1), Float(x2), Float(y2)]) }
-            }
-        }
-        return CAMediaTimingFunction(controlPoints: best.points[0], best.points[1], best.points[2], best.points[3])
     }
 
     /// The top and left stay fixed and enclose the shown ink. The right and
