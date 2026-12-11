@@ -279,6 +279,26 @@ final class TextPlaceIOSTests: XCTestCase {
     }
     private static let fuji = "When seen at a distance, Mount Fuji presents a beautiful, nearly symmetric, often snow-capped profile and is Japan's tallest and most iconic mountain."
 
+    func testFirstSpringRewrapDissolvesFromTheVisibleCoverage() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "Core Animation draws the dissolve in a scene's window") }
+        let words = Array(repeating: "MMMMMM", count: 6).joined(separator: " ")
+        let (p, node) = try paragraph("text-first-dissolve", text: words, height: 180, box: [16, 20, 368, 160])
+        let window = try XCTUnwrap(window)
+        p.viewport.backgroundColor = .white
+        CATransaction.flush()
+        let strip = CGRect(x: 275, y: 20, width: 20, height: 26)
+        let wide = stripDarkness(in: window, area: strip)
+        XCTAssertGreaterThan(wide, 1_000, "the wide line reaches the strip before the resize")
+        stop(p)
+        spring(p, Array(geometry(168, height: 160, top: 20).reversed()))
+        let box = try XCTUnwrap(node.textBoxLayer)
+        let animation = try resize(box)
+
+        stop(p, at: animation.beginTime + 0.025)
+        XCTAssertGreaterThan(stripDarkness(in: window, area: strip), wide / 3,
+                             "the first dissolve starts with the wide wrap on screen")
+    }
+
     func testRewrappedPicturesDissolveWholeOutsideTheTravellingBox() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "Core Animation draws the dissolve in a scene's window") }
         let window = UIWindow(windowScene: scene), root = UIViewController()
@@ -1000,7 +1020,7 @@ final class TextPlaceIOSTests: XCTestCase {
         p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "MMMM"]]]))
         p.textRasters.settleVisible([node])
         CATransaction.flush()
-        XCTAssertLessThan(ink.frame.maxX, 100)
+        XCTAssertLessThan(try XCTUnwrap(node.textRasterLayer).frame.maxX, 100)
         try assertClip(node)
     }
 

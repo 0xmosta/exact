@@ -377,7 +377,8 @@ final class InlineContextIOSTests: XCTestCase {
         let node = try XCTUnwrap(p.views[2])
         waitFor("the paragraph is drawn") { node.textRasterSettled && node.shown == .showed }
         let box = try narrowForPreview(node, in: p)
-        XCTAssertNotNil(box.inks?.animation(forKey: kCATransition))
+        XCTAssertTrue(box.isClippingOrDissolving)
+        XCTAssertFalse(try XCTUnwrap(box.lines).masksToBounds)
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let preview = try lift(p, node, at: rect)
         XCTAssertFalse(try XCTUnwrap(preview.view.subviews.first).isScreens, "the padding can still use copies")
@@ -398,7 +399,7 @@ final class InlineContextIOSTests: XCTestCase {
         let node = try XCTUnwrap(p.views[2]), under = try XCTUnwrap(p.views[5])
         waitFor("both paragraphs are drawn") { node.textRasterSettled && under.textRasterSettled && under.shown == .showed }
         let box = try narrowForPreview(under, in: p)
-        box.inks?.removeAnimation(forKey: kCATransition)
+        box.showNewPixels(sameWords: false)
         UIView.animate(withDuration: 1) { box.bounds.size.width = 12 }
         CATransaction.flush()
         waitFor("the travelling clip holds the old paint") { box.lines?.presentation()?.masksToBounds == true }

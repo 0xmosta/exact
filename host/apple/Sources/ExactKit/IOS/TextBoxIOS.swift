@@ -25,11 +25,18 @@ final class TextBoxLayer: BoxPartLayer {
         layoutClip()
     }
 
+    /// When a resize boxes bare ink in this commit, only that ink has a presented picture.
+    func canDissolveFromInk(_ ink: CoverageLayer) -> Bool {
+        !resizes.isEmpty && incoming == nil && inks?.presentation() == nil && ink.presentation() != nil
+            && resizeStart?.reversedBeforePaint != true && ink.mask == nil
+            && lines?.presentation()?.masksToBounds != true
+    }
+
     /// New pixels in the box, in the transaction that shows them. The same
     /// words (whatever their lines, fit or style) while UIKit resizes the box
     /// fade in over the pixels shown before; other words, or no resize, show
     /// at once and end any fade.
-    func showNewPixels(sameWords: Bool) {
+    func showNewPixels(sameWords: Bool, outgoingInk: CoverageLayer? = nil) {
         let reversedBeforePaint = resizeStart?.reversedBeforePaint == true
         resizeStart?.reversedBeforePaint = false
         guard let paintLayer else { return }
@@ -63,8 +70,24 @@ final class TextBoxLayer: BoxPartLayer {
         // replacing this transition's outgoing contribution
         let next = InkLayer()
         let paint = paintLayer.sublayers ?? []
+        if let outgoingInk, let lines, let inks {
+            // The new wrapper has no previous frame for Core Animation to capture.
+            // Give the outgoing backing store the matching fade beside it.
+            lines.insertSublayer(outgoingInk, below: inks)
+            let opacity = CABasicAnimation(keyPath: "opacity")
+            opacity.fromValue = 1
+            opacity.toValue = 0
+            opacity.duration = fade.duration
+            opacity.timingFunction = fade.timingFunction
+            opacity.beginTime = fade.beginTime
+            opacity.speed = fade.speed
+            opacity.timeOffset = fade.timeOffset
+            opacity.fillMode = fade.fillMode
+            outgoingInk.opacity = 0
+            outgoingInk.add(opacity, forKey: "opacity")
+        }
         paintLayer.addSublayer(next)
-        for layer in paint { next.addSublayer(layer) }
+        for layer in paint where layer !== outgoingInk { next.addSublayer(layer) }
         incoming = next
         lines?.masksToBounds = false
         CATransaction.commit()
@@ -72,6 +95,9 @@ final class TextBoxLayer: BoxPartLayer {
 
     private func dissolveDidEnd() {
         guard let incoming, let inks else { return }
+        if let outgoing = lines?.sublayers?.first as? CoverageLayer, outgoing.animation(forKey: "opacity") == nil {
+            outgoing.removeFromSuperlayer()
+        }
         var layer = incoming
         // Discard finished wrappers as newer paints arrive, even if dissolves
         // overlap for the entire resize
@@ -92,6 +118,7 @@ final class TextBoxLayer: BoxPartLayer {
     private func endDissolves() {
         guard let incoming, let inks else { return }
         self.incoming = nil
+        (lines?.sublayers?.first as? CoverageLayer)?.removeFromSuperlayer()
         super.removeAnimation(forKey: kCATransition)
         inks.removeAnimation(forKey: kCATransition)
         let dissolve = inks.sublayers?.first

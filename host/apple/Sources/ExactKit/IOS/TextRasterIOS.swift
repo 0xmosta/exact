@@ -832,26 +832,36 @@ extension NodeView {
             drewFallbackText = false
             setNeedsDisplay()
         }
-        if (coverage != nil) != (textRasterLayer is CoverageLayer), let old = textRasterLayer {
-            old.dropTextCast()
-            (old as? CoverageLayer)?.clear()
-            old.removeFromSuperlayer()
+        let previousInk = textRasterLayer
+        let changesFormat = (coverage != nil) != (previousInk is CoverageLayer)
+        let reusableInk = changesFormat ? nil : previousInk
+        // Place reusable ink first because it can create the resizing box
+        if let reusableInk { hostText(reusableInk) }
+        let sameWords = textBoxLayer?.isResizingOrDissolving == true && shownSpec.map { $0.sameWords(as: key.spec) } == true
+        let outgoingInk: CoverageLayer?
+        if sameWords, let shownCoverage = previousInk as? CoverageLayer,
+           textBoxLayer?.canDissolveFromInk(shownCoverage) == true {
+            outgoingInk = shownCoverage
+        } else {
+            outgoingInk = nil
+        }
+        if changesFormat, let previousInk, outgoingInk == nil {
+            previousInk.dropTextCast()
+            (previousInk as? CoverageLayer)?.clear()
+            previousInk.removeFromSuperlayer()
             textRasterLayer = nil
             if coverage != nil, let box = textBoxLayer, !box.isResizingOrDissolving,
                (style["content_transition"]?.string ?? "none") == "none" {
                 removeTextBox()
             }
         }
-        let createdInk = textRasterLayer == nil
         let ink: CALayer
-        let coverageLayer: CoverageLayer?
-        if coverage != nil {
-            let layer = (textRasterLayer as? CoverageLayer) ?? CoverageLayer()
-            coverageLayer = layer; ink = layer
+        if let reusableInk, outgoingInk == nil {
+            ink = reusableInk
         } else {
-            coverageLayer = nil; ink = textRasterLayer ?? InkLayer()
+            ink = coverage != nil ? CoverageLayer() : InkLayer()
+            hostText(ink)
         }
-        hostText(ink)
         // `placeTextRaster` places bare ink and updates the clip for a boxed
         // raster. A boxed raster's local frame changes with its ink and cast.
         let needsFrame = textBoxLayer != nil && ink.frame != result.frame
@@ -866,15 +876,15 @@ extension NodeView {
         let layerShadow = key.spec.hdrShadow == nil ? key.spec.shadow : nil
         let roll = NumeralRoll.roll(ink, node: self)
         let publishInk = {
-            if let coverage, let coverageLayer {
-                coverageLayer.show(coverage)
+            if let coverage, let ink = ink as? CoverageLayer {
+                ink.show(coverage)
             } else if case .pixels(let pixels) = result.content { ink.contents = pixels }
         }
         if Presenter.animationMayBeOpen { UIView.performWithoutAnimation(publishInk) } else { publishInk() }
         if hadShadow || layerShadow != nil { TextShadowLayer.apply(layerShadow, to: ink) }
         let hadCast = ink.textCast != nil
         let limit = style["dynamic_range_limit"]?.string
-        if createdInk || result.headroom > 0 || specs?.hasStoredTextHeadroom == true || hadShadow || ink.shadowOpacity != 0 || hadCast || limit != nil {
+        if reusableInk == nil || outgoingInk != nil || result.headroom > 0 || specs?.hasStoredTextHeadroom == true || hadShadow || ink.shadowOpacity != 0 || hadCast || limit != nil {
             ink.applyTextRange(headroom: result.headroom, limit: limit, skipZeroKVC: specs?.hasStoredTextHeadroom != true)
             if result.headroom > 0 || specs?.hasStoredTextHeadroom == true { textMore.hasStoredTextHeadroom = result.headroom > 0 }
         }
@@ -885,7 +895,7 @@ extension NodeView {
         // After the box is placed, so that a resize this paint starts is on it.
         // A numeral roll still running is the change shown, not a fade.
         let rolling = ink.animation(forKey: kCATransition) != nil
-        textBoxLayer?.showNewPixels(sameWords: !rolling && shownSpec.map { $0.sameWords(as: key.spec) } == true)
+        textBoxLayer?.showNewPixels(sameWords: !rolling && sameWords, outgoingInk: outgoingInk)
         presenter?.boxFilters?.changed(self)
         switch result.content {
         case .pixels(let pixels):
