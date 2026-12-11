@@ -2,25 +2,23 @@
 import UIKit
 
 /// UIKit animates a paragraph's box as it does a label's frame. During a
-/// resize the new lines follow the travelling clip and the outgoing lines
-/// dissolve whole on the resize's own timing
+/// resize the travelling clip holds the existing ink until paint arrives.
+/// The same words then dissolve whole on the resize's own timing
 /// (LLP 1008 §3, "A paragraph UIKit resizes").
 final class TextBoxLayer: BoxPartLayer {
     /// The layer that clips the paragraph's ink and cast together.
     var lines: CALayer?
     /// The layer where the render server dissolves two pictures of the ink and cast.
     var inks: CALayer?
-    var paintLayer: CALayer? {
-        guard let lines, let inks else { return nil }
-        return lines.superlayer === inks ? lines : inks
-    }
-    var isResizingOrDissolving: Bool {
-        !resizes.isEmpty || inks?.animation(forKey: kCATransition) != nil
-    }
+    private var incoming: CALayer?
+    var paintLayer: CALayer? { incoming ?? inks }
+    var isResizingOrDissolving: Bool { !resizes.isEmpty || incoming != nil }
+    var isClippingOrDissolving: Bool { lines?.masksToBounds == true || incoming != nil }
+
     /// The stop delegate of each mirrored resize, keyed by UIKit's animation key.
     private var resizes: [String: ResizeEnd] = [:]
     private var placedBox = CGRect.zero, shownInk = CGRect.null, paintedSize = CGSize.zero
-    private var resizeStart: (box: CGRect, ink: CGRect, outsetLimit: CGSize?)?
+    private var resizeStart: (box: CGRect, ink: CGRect, outsetLimit: CGSize?, reversedBeforePaint: Bool)?
 
     func placeLines(around ink: CGRect, paintedFor size: CGSize) {
         (placedBox, shownInk, paintedSize) = (bounds, ink, size)
@@ -32,14 +30,14 @@ final class TextBoxLayer: BoxPartLayer {
     /// fade in over the pixels shown before; other words, or no resize, show
     /// at once and end any fade.
     func showNewPixels(sameWords: Bool) {
-        guard let inks else { return }
+        let reversedBeforePaint = resizeStart?.reversedBeforePaint == true
+        resizeStart?.reversedBeforePaint = false
+        guard let paintLayer else { return }
         guard sameWords, let (resize, begin) = followedResize() else {
-            inks.removeAnimation(forKey: kCATransition)
-            updateClip()
+            endDissolves()
+            lines?.masksToBounds = !resizes.isEmpty
             return
         }
-        // The new paint is already inside the dissolve. Keep the outgoing picture's clock.
-        guard inks.animation(forKey: kCATransition) == nil else { return }
         // A transition dissolves one picture into the other, where two layers
         // fading would dim the words both share to three quarters halfway
         let fade = CATransition()
@@ -56,26 +54,49 @@ final class TextBoxLayer: BoxPartLayer {
             // The pixels shown before stay through a delay
             fade.fillMode = .backwards
         }
+        // A return before paint starts from the pixels visible through the clip
+        let dissolve = reversedBeforePaint ? self : paintLayer
         CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in self?.updateClip() }
-        inks.add(fade, forKey: kCATransition)
-        updateClip()
+        CATransaction.setCompletionBlock { [weak self] in self?.dissolveDidEnd() }
+        dissolve.add(fade, forKey: kCATransition)
+        // Put the live paint in a child so another repaint can fade without
+        // replacing this transition's outgoing contribution
+        let next = InkLayer()
+        let paint = paintLayer.sublayers ?? []
+        paintLayer.addSublayer(next)
+        for layer in paint { next.addSublayer(layer) }
+        incoming = next
+        lines?.masksToBounds = false
         CATransaction.commit()
     }
 
-    private func updateClip() {
-        guard let lines, let inks else { return }
-        // Capture the outgoing picture below the clip, then put the clip
-        // inside the dissolve so the render server clips only incoming ink
-        let dissolving = inks.animation(forKey: kCATransition) != nil
-        let (outer, inner) = dissolving ? (inks, lines) : (lines, inks)
-        if outer.superlayer !== self {
-            let paint = outer.sublayers ?? []
-            addSublayer(outer)
-            outer.addSublayer(inner)
-            for layer in paint { inner.addSublayer(layer) }
+    private func dissolveDidEnd() {
+        guard let incoming, let inks else { return }
+        var layer = incoming
+        // Discard finished wrappers as newer paints arrive, even if dissolves
+        // overlap for the entire resize
+        while let parent = layer.superlayer, parent !== inks {
+            if parent.animation(forKey: kCATransition) == nil, let host = parent.superlayer {
+                host.addSublayer(layer)
+                parent.removeFromSuperlayer()
+            } else {
+                layer = parent
+            }
         }
-        lines.masksToBounds = !resizes.isEmpty
+        guard layer === incoming, inks.animation(forKey: kCATransition) == nil,
+              animation(forKey: kCATransition) == nil else { return }
+        endDissolves()
+        lines?.masksToBounds = !resizes.isEmpty && paintedSize != bounds.size
+    }
+
+    private func endDissolves() {
+        guard let incoming, let inks else { return }
+        self.incoming = nil
+        super.removeAnimation(forKey: kCATransition)
+        inks.removeAnimation(forKey: kCATransition)
+        let dissolve = inks.sublayers?.first
+        for layer in incoming.sublayers ?? [] { inks.addSublayer(layer) }
+        dissolve?.removeFromSuperlayer()
     }
 
     /// The resize a fade follows (one UIKit holds paused, else the one that
@@ -185,23 +206,29 @@ final class TextBoxLayer: BoxPartLayer {
             if let key { removeResize(forKey: key) }
             return
         }
-        if placedBox.size != bounds.size {
+        let changesDestination = placedBox.size != bounds.size
+        if changesDestination {
             if resizes.isEmpty {
-                resizeStart = (placedBox, shownInk, nil)
+                resizeStart = (placedBox, shownInk, nil, false)
             } else if let shown = presentation()?.bounds, let clip = lines.presentation() {
                 // A resize still narrowing the box can take it as far as the size it was last laid out at.
                 let size = CGSize(width: min(shown.width, placedBox.width), height: min(shown.height, placedBox.height))
                 // Carry existing outsets across the turn without counting ink the box still covers
                 let frame = clip.frame
                 let outsetLimit = CGSize(width: max(0, frame.maxX - shown.maxX), height: max(0, frame.maxY - shown.maxY))
-                resizeStart = (CGRect(origin: shown.origin, size: size), shownInk.intersection(frame), outsetLimit)
+                // The next publication releases this choice, even if the box retargets again first
+                let returnsTowardPaint = (bounds.width - placedBox.width) * (paintedSize.width - placedBox.width) > 0
+                    || (bounds.height - placedBox.height) * (paintedSize.height - placedBox.height) > 0
+                let reversedBeforePaint = resizeStart?.reversedBeforePaint == true
+                    || (incoming == nil && clip.masksToBounds && returnsTowardPaint)
+                resizeStart = (CGRect(origin: shown.origin, size: size), shownInk.intersection(frame), outsetLimit, reversedBeforePaint)
             }
             // With no presentation copy, no frame has shown the earlier change: its start stands.
         }
+        if incoming == nil, changesDestination || resizes.isEmpty { lines.masksToBounds = true }
         super.add(anim, forKey: key)
         mirrorResize(size, forKey: key, on: lines, added: size.beginTime)
         layoutClip()
-        updateClip()
     }
 
     private func mirrorResize(_ size: CAPropertyAnimation, forKey key: String, on lines: CALayer, added: CFTimeInterval?) {
@@ -224,8 +251,8 @@ final class TextBoxLayer: BoxPartLayer {
         resizes.removeAll()
         resizeStart = nil
         lines?.removeAllAnimations()
-        inks?.removeAnimation(forKey: kCATransition)
-        updateClip()
+        endDissolves()
+        lines?.masksToBounds = false
     }
 
     func reset() {
@@ -238,8 +265,8 @@ final class TextBoxLayer: BoxPartLayer {
         lines?.removeAnimation(forKey: key)
         if resizes.isEmpty {
             resizeStart = nil
-            inks?.removeAnimation(forKey: kCATransition)
-            updateClip()
+            endDissolves()
+            lines?.masksToBounds = false
         }
     }
 

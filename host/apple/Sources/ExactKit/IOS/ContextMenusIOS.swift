@@ -932,7 +932,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// an angle in the container. The caller then takes the screen's picture.
     private static func words(_ lines: RunLines, in runArea: CGRect, of source: NodeView) -> CALayer? {
         let space = lines.container.layer
-        guard source.layer.contents == nil, source.vibrancyView == nil, source.textBoxLayer?.lines?.masksToBounds != true,
+        guard source.layer.contents == nil, source.vibrancyView == nil, source.textBoxLayer?.isClippingOrDissolving != true,
               let ink = source.textRasterLayer, ink.superlayer != nil, ink.textCast == nil,
               ink.shadowOpacity == 0, ink.sublayers?.isEmpty ?? true,
               ink.filters == nil, ink.compositingFilter == nil, ink.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1), !ink.bounds.isEmpty else { return nil }
@@ -1181,7 +1181,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         func visit(_ layer: CALayer, around: CGRect, opacity: Float) -> Bool {
             guard !layer.isHidden, layer.shownOpacity > 0 else { return true }
             if transitioning(layer) { return false }
-            if (layer as? TextBoxLayer)?.lines?.masksToBounds == true { return false }
+            if (layer as? TextBoxLayer)?.isClippingOrDissolving == true { return false }
             let alpha = opacity * layer.opacity, inside = layer.frame.intersects(around)
             // An effect view: only what it holds walked, a material shown live (`padding`)
             if let view = layer.delegate as? UIVisualEffectView {

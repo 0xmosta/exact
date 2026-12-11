@@ -378,7 +378,6 @@ final class InlineContextIOSTests: XCTestCase {
         waitFor("the paragraph is drawn") { node.textRasterSettled && node.shown == .showed }
         let box = try narrowForPreview(node, in: p)
         XCTAssertNotNil(box.inks?.animation(forKey: kCATransition))
-        XCTAssertTrue(try XCTUnwrap(box.lines?.presentation()).masksToBounds)
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let preview = try lift(p, node, at: rect)
         XCTAssertFalse(try XCTUnwrap(preview.view.subviews.first).isScreens, "the padding can still use copies")
@@ -400,8 +399,9 @@ final class InlineContextIOSTests: XCTestCase {
         waitFor("both paragraphs are drawn") { node.textRasterSettled && under.textRasterSettled && under.shown == .showed }
         let box = try narrowForPreview(under, in: p)
         box.inks?.removeAnimation(forKey: kCATransition)
+        UIView.animate(withDuration: 1) { box.bounds.size.width = 12 }
         CATransaction.flush()
-        waitFor("the clip returns outside the dissolve layer") { box.lines?.superlayer === box }
+        waitFor("the travelling clip holds the old paint") { box.lines?.presentation()?.masksToBounds == true }
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let preview = try lift(p, node, at: rect)
         XCTAssertTrue(try XCTUnwrap(preview.view.subviews.first).isScreens)
