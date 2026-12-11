@@ -261,8 +261,9 @@ a live endpoint, or anything else that someone must keep running, only to earn a
 
 ## Versioned docs and major-version cutover
 
-Latest docs always build from top-level `docs/` to `/docs/...` (`/` and `/docs` are the home landing
-pages, and `/docs/latest` plus `/docs/latest/*` 301 redirect to `/docs` and `/docs/:splat`).
+Latest docs always build from top-level `docs/` to `/docs/...` (`/docs` is the docs home page, `/`
+is a minimal placeholder linking to it, and `/docs/latest` plus `/docs/latest/*` 301 redirect to
+`/docs` and `/docs/:splat`).
 Archived versions live under `docs/versions/<id>/` and are registered in `constants/versions.ts`,
 which also records `CURRENT_DOCS_VERSION`. `tools/gen.ts` fails whenever root `package.json`'s
 `"name"` differs from `CURRENT_DOCS_VERSION`, whether or not earlier versions are archived, so a

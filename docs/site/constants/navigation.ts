@@ -47,18 +47,18 @@ export const sections: NavSection[] = [
     tab: 'home',
     pages: [
       {
-        route: 'home',
-        path: '/',
-        source: 'site/pages/home.md',
-        landing: true,
-        description: 'Exact is an agent-native, all-platform app framework from Expo. Build fast, native apps for the web, iOS, macOS, Android, Linux, and more.',
-      },
-      {
         route: 'docs',
         path: '/docs',
         source: 'site/pages/home.md',
         landing: true,
         description: 'Documentation for Exact, the agent-native, all-platform app framework from Expo. Build fast, native apps for the web, iOS, macOS, Android, Linux, and more.',
+      },
+      {
+        route: 'home',
+        path: '/',
+        source: 'site/pages/root.md',
+        landing: true,
+        description: 'Exact is an agent-native, all-platform app framework from Expo. Build fast, native apps for the web, iOS, macOS, Android, Linux, and more.',
       },
     ],
   },

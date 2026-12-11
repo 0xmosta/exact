@@ -41,7 +41,7 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await headingInView(page);
   }));
 
-  test('client-side navigation syncs canonical, Markdown alternate, and JSON-LD between /, /docs, and /docs/...', () => withPage({}, async page => {
+  test('root renders a minimal Exact placeholder linking to /docs, and client-side navigation syncs head tags', () => withPage({}, async page => {
     const readHead = () => page.evaluate(() => {
       const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? null;
       const markdown = document.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href') ?? null;
@@ -53,38 +53,50 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       return { canonical, markdown, types, articleUrl: article?.url ?? null, breadcrumbs };
     });
 
-    for (const [homePath, homeMarkdown] of [['/', '/index.md'], ['/docs', '/docs.md']]) {
-      await visit(page, homePath);
-      await page.getByTestId('home-page').waitFor();
-      expect(await readHead()).toEqual({
-        canonical: `${site.origin}${homePath}`,
-        markdown: `${site.origin}${homeMarkdown}`,
-        types: ['WebSite', 'Organization'],
-        articleUrl: null,
-        breadcrumbs: [],
-      });
+    await visit(page, '/');
+    await page.getByTestId('root-placeholder').waitFor();
+    expect(await page.getByRole('heading', { level: 1, name: 'Exact', exact: true }).count()).toBe(1);
+    expect(await page.getByTestId('sidebar-shown').count()).toBe(0);
+    expect(await readHead()).toEqual({
+      canonical: `${site.origin}/`,
+      markdown: `${site.origin}/index.md`,
+      types: ['WebSite', 'Organization'],
+      articleUrl: null,
+      breadcrumbs: [],
+    });
 
-      await page.getByTestId('card-startHere').click();
-      await page.waitForURL('**/docs/start');
-      await page.waitForFunction(expected => document.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href') === expected, `${site.origin}/docs/start.md`);
-      expect(await readHead()).toEqual({
-        canonical: `${site.origin}/docs/start`,
-        markdown: `${site.origin}/docs/start.md`,
-        types: ['TechArticle', 'BreadcrumbList', 'WebSite', 'Organization'],
-        articleUrl: `${site.origin}/docs/start`,
-        breadcrumbs: [`${site.origin}/`, `${site.origin}/docs/start`],
-      });
+    await page.getByTestId('placeholder-docs-link').click();
+    await page.waitForURL(url => new URL(url).pathname === '/docs');
+    await page.getByTestId('home-page').waitFor();
+    await page.waitForFunction(expected => document.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href') === expected, `${site.origin}/docs.md`);
+    expect(await readHead()).toEqual({
+      canonical: `${site.origin}/docs`,
+      markdown: `${site.origin}/docs.md`,
+      types: ['WebSite', 'Organization'],
+      articleUrl: null,
+      breadcrumbs: [],
+    });
 
-      await page.goBack();
-      await page.waitForURL(url => new URL(url).pathname === homePath);
-      await page.waitForFunction(expected => document.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href') === expected, `${site.origin}${homeMarkdown}`);
-      expect(await readHead()).toEqual({
-        canonical: `${site.origin}${homePath}`,
-        markdown: `${site.origin}${homeMarkdown}`,
-        types: ['WebSite', 'Organization'],
-        articleUrl: null,
-        breadcrumbs: [],
-      });
-    }
+    await page.getByTestId('card-startHere').click();
+    await page.waitForURL('**/docs/start');
+    await page.waitForFunction(expected => document.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href') === expected, `${site.origin}/docs/start.md`);
+    expect(await readHead()).toEqual({
+      canonical: `${site.origin}/docs/start`,
+      markdown: `${site.origin}/docs/start.md`,
+      types: ['TechArticle', 'BreadcrumbList', 'WebSite', 'Organization'],
+      articleUrl: `${site.origin}/docs/start`,
+      breadcrumbs: [`${site.origin}/docs`, `${site.origin}/docs/start`],
+    });
+
+    await page.goBack();
+    await page.waitForURL(url => new URL(url).pathname === '/docs');
+    await page.waitForFunction(expected => document.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute('href') === expected, `${site.origin}/docs.md`);
+    expect(await readHead()).toEqual({
+      canonical: `${site.origin}/docs`,
+      markdown: `${site.origin}/docs.md`,
+      types: ['WebSite', 'Organization'],
+      articleUrl: null,
+      breadcrumbs: [],
+    });
   }));
 }

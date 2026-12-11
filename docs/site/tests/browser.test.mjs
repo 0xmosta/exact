@@ -497,10 +497,10 @@ test('after a link opens another page, also from the 404 page, and after Back, e
   };
   await visit(page, '/docs/recipes/website');
   const website = await headTags(page);
-  const home = await openWebsiteFrom('/');
+  const home = await openWebsiteFrom('/docs');
   expect(await headBecomes(page, website)).toEqual(website);
   await page.goBack();
-  await page.waitForURL(url => new URL(url).pathname === '/');
+  await page.waitForURL(url => new URL(url).pathname === '/docs');
   expect(await headBecomes(page, home)).toEqual(home);
   await openWebsiteFrom('/no-such-page');
   expect(await headBecomes(page, website)).toEqual(website);
@@ -517,7 +517,7 @@ test('a late failed answer for a page the reader left and opened again does not 
     await route.fulfill({ status: 503 });
     firstAnswered();
   }, { times: 1 });
-  await visit(page, '/');
+  await visit(page, '/docs');
   for (const [testId, path] of [['nav-recipeWebsite', '/docs/recipes/website'], ['nav-startHere', '/docs/start'], ['nav-recipeWebsite', '/docs/recipes/website']]) {
     await page.getByTestId(testId).click();
     await page.waitForURL(`**${path}`);
@@ -684,7 +684,7 @@ test('the home page copies the instruction to read the repository guide, and the
       value: { writeText: text => { window.copiedText = text; return Promise.resolve(); } },
     });
   });
-  await visit(page, '/');
+  await visit(page, '/docs');
   await page.getByTestId('agent-pill').click();
   await page.waitForFunction(() => typeof window.copiedText === 'string');
   const guide = await page.evaluate(() => window.copiedText);
@@ -704,11 +704,11 @@ registerAgentPillTests({ visit, withPage });
 registerArticleLayoutTests({ visit, withPage });
 
 test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
-  await visit(page, '/', false);
+  await visit(page, '/docs', false);
   const opened = page.context().waitForEvent('page');
   await page.getByTestId('setup').getByRole('link', { name: 'View markdown' }).click();
   const markdown = await opened;
-  await markdown.waitForURL(origin + '/index.md');
+  await markdown.waitForURL(origin + '/docs.md');
   expect(await markdown.locator('body').innerText()).toContain(readSetupPrompt());
 }));
 
@@ -1379,7 +1379,7 @@ for (const [from, label, path, title] of [
   }));
 }
 
-for (const path of ['/', '/docs/recipes/website', '/learn/website-recipe', '/_components']) {
+for (const path of ['/', '/docs', '/docs/recipes/website', '/learn/website-recipe', '/_components']) {
   test(`no link on ${path} takes the accent colour or an underline on hover`, () => withPage({}, async page => {
     await visit(page, path);
     const devtools = await page.context().newCDPSession(page);
@@ -1448,7 +1448,7 @@ async function until(check) {
 
 test('analytics posts page views, home page clicks and section views, and page votes to exact.expo.dev itself', () => withPage({}, async page => {
   const seen = await withProduction(page);
-  await visitProduction(page, '/');
+  await visitProduction(page, '/docs');
   await until(() => named(seen, 'page_view').length === 1);
   await page.getByTestId('for-agents').scrollIntoViewIfNeeded();
   await until(() => named(seen, 'home_section_view').some(p => p.section === 'for-ai-agents'));
@@ -1459,9 +1459,9 @@ test('analytics posts page views, home page clicks and section views, and page v
   await until(() => named(seen, 'page_vote_up').length === 1);
 
   const [home, start] = named(seen, 'page_view');
-  expect(home).toMatchObject({ page_location: `${PRODUCTION}/`, page_referrer: '' });
+  expect(home).toMatchObject({ page_location: `${PRODUCTION}/docs`, page_referrer: '' });
   expect(start).toEqual({ page_location: `${PRODUCTION}/docs/start`, page_title: expect.stringMatching(/^Start here/) });
-  expect(named(seen, 'home_click')[0]).toEqual({ page_location: `${PRODUCTION}/`, page_title: expect.any(String), section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${PRODUCTION}/docs/start` });
+  expect(named(seen, 'home_click')[0]).toEqual({ page_location: `${PRODUCTION}/docs`, page_title: expect.any(String), section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${PRODUCTION}/docs/start` });
   expect(named(seen, 'page_vote_up')).toEqual([{ page_location: `${PRODUCTION}/docs/start`, page_title: start.page_title, event_category: 'Page vote', value: '/docs/start' }]);
   // One session for the page's life, no cookie, and no request to another host.
   expect(new Set(seen.events.map(e => e.session)).size).toBe(1);

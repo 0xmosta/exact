@@ -130,7 +130,7 @@ const breadcrumbProblems = (path: string, html: string, nodes: Node[]): string[]
   const problems: string[] = [];
   if (JSON.stringify(actual) !== JSON.stringify(expected)) problems.push(`BreadcrumbList is ${show(actual)}, not the page's linked breadcrumbs and the page: ${show(expected)}`);
   for (const url of new Set(expected.map(i => i.item))) if (expected.filter(i => i.item === url).length > 1) problems.push(`two breadcrumbs link ${url}`);
-  if (crumbs[0]?.href !== '/') problems.push(`breadcrumbs start with ${crumbs[0]?.name}, not a link to the home page`);
+  if (crumbs[0]?.href !== '/docs') problems.push(`breadcrumbs start with ${crumbs[0]?.name}, not a link to the docs home page`);
   return problems;
 };
 
