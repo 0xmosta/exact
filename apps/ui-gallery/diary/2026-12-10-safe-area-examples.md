@@ -8,6 +8,8 @@ The fitted sheet needed a scroll view inside its measured content and inset stri
 
 UIKit can clip the old wrap of a native list subtitle for several frames after a fold narrows the cell. The list redraws multiline labels at the new width before UIKit animates the cell.
 
+In portrait on the unfolded Duo, a hard scroll-edge effect over the range bar can blur the large title when it expands. UIKit's automatic effect keeps the title sharp in that posture.
+
 ### Lean in
 
 The adaptive popover fills the allocation UIKit gives it. Its orange guides reach the edges of the presentation while the header and scroll content clear the insets. The panes draw the hinge from the native division region in window coordinates.

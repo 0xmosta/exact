@@ -41,8 +41,8 @@ component UIGallery
   resource nativeFeatures = nativeFeatures(page.platform) as shape NativeFeatures
   // The drag section's note, written only while that section shows
   resource dragNote = dragNote(page.platform) when top(nav).params.section == "drag" as shape DragNote
-  // Which steps the drag section's hint gives on iOS: an iPad's, an iPhone Duo's open or closed, or an iPhone's
-  resource dragDevice = dragDevice(page.platform) when top(nav).params.section == "drag" as shape string else empty()
+  // iOS reports whether a Duo is open or closed for the range bar and the drag instructions
+  resource dragDevice = dragDevice(page.platform) when host == "ios" as shape string else empty()
   resource sidebarBarHeight = sidebarBarHeight(page.platform) as shape number
   derive sections = [GallerySection(name="typography", title="Typography", symbol="article", sf="sf/textformat", group="Text"), GallerySection(name="textcolors", title="Text colors", symbol="compose", sf="sf/paintpalette", group="Text"), GallerySection(name="css", title="CSS color spaces", symbol="circle", sf="sf/circle.lefthalf.filled", group="Color & images"), GallerySection(name="profiles", title="Platform profiles", symbol="adjust", sf="adjust", group="Color & images"), GallerySection(name="images", title="Image profiles", symbol="photo", sf="photo", group="Color & images"), GallerySection(name="hdr", title="HDR", symbol="layers", sf="sf/sun.max", group="Color & images"), GallerySection(name="effects", title="Effects & controls", symbol="sparkles", sf="sparkles", group="UI & media"), GallerySection(name="media", title="Canvas & video", symbol="play", sf="sf/play.rectangle", group="UI & media"), GallerySection(name="menus", title="Context menus", symbol="messages", sf="sf/text.bubble", group="UI & media"), GallerySection(name="drag", title="Drag and drop", symbol="share", sf="sf/hand.draw", group="UI & media"), GallerySection(name="safe-areas", title="Safe areas", symbol="layers", sf="sf/iphone", group="UI & media")]
   // rec2100 colors come from data: the web build refuses a literal one.
