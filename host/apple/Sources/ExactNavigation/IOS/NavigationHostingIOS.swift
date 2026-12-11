@@ -130,9 +130,12 @@ extension NavigationHost: NavigationHosting {
         syncScrollOrigin(of: c)
     }
 
-    /// Whether `sv` is pulled past its resting top (`origin`, or `0` on a barless route with no top inset,
-    /// or past its live `adjustedContentInset.top` before `origin` is re-seeded after a configuration change).
+    /// Whether `sv` is pulled past its top. iOS 27 adjusts the content inset when the title opens and leaves it
+    /// in place during a pull. The last resting origin can still be the collapsed inset after a split or rotation.
     private static func isStretched(_ sv: UIScrollView, origin: CGFloat, allowZero: Bool) -> Bool {
+        #if os(iOS)
+        if #available(iOS 27.0, *) { return sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5 }
+        #endif
         if origin > 0 { return sv.contentOffset.y < -origin - 0.5 }
         return (allowZero && sv.adjustedContentInset.top <= 0.5 && sv.contentOffset.y < -0.5)
             || sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5
@@ -251,7 +254,12 @@ extension NavigationHost: NavigationHosting {
         }
         let topEffect = update.contributions.reduce(CGFloat(0)) { $0 + $1.effect.top }
         let incomingTop = max(0, rawTop - topEffect)
-        let stretched = Self.isStretched(sv, origin: node.scrollOrigin, allowZero: barless)
+        var stretched = Self.isStretched(sv, origin: node.scrollOrigin, allowZero: barless)
+        #if os(iOS)
+        // UIKit 27 reports the title's ordinary band during a pull. A drag can open the title and already
+        // be past its adjusted inset in the same sample. Take the new band even when the offset is bouncing.
+        if #available(iOS 27.0, *), sv.scrollsItself { stretched = false }
+        #endif
         let regionTop = update.barRegions.first.flatMap { $0?.distance }
         if !stretched && !refreshing {
             guard commit, settled else { return }

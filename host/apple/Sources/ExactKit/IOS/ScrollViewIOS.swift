@@ -151,6 +151,9 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override init(frame: CGRect) { super.init(frame: frame); addGestureRecognizer(TouchStampRecognizer()) }
     required init?(coder: NSCoder) { fatalError() }
     var scrollingNode: NodeView? { parentNode ?? (self as? Viewport)?.documentNode }
+    #if os(iOS)
+    var pullingBars: [ObjectIdentifier: ControlBars.Weak] = [:]
+    #endif
     /// Where a node's scroller holds the node's children (`holdChildren`); nil on a viewport, whose document is one view.
     package private(set) var content: ScrollContent?
     /// Whether this vertical scroller clears horizontal side bands in its content's layout instead of with a horizontal
@@ -536,6 +539,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         setNeedsLayout()
         scrollingNode?.scrollInsetMoved(self)
         SafeAreaSteps.react(self) { [weak self] in self?.insetsSettled() }
+        ControlBars.scrolled(self)
     }
 
     private func insetsSettled() {

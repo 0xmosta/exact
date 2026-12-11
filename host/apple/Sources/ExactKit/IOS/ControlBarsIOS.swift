@@ -68,6 +68,7 @@ package enum ControlBars {
             }()
             if i.scrollView !== sv { i.scrollView = sv }
             if i.edge != e.edge { i.edge = e.edge }
+            bindPull(of: e.bar, to: titleScroller(for: e))
             viewport.edgeBars[key] = Weak(e.bar)
         }
         #endif
@@ -105,10 +106,59 @@ package enum ControlBars {
 
     /// Takes `bar`'s scroll edge element interaction away: the next sync gives it one again where it is a bar then.
     static func detach(_ bar: NodeView) {
+        #if os(iOS)
+        bindPull(of: bar, to: nil)
+        #endif
         guard let i = bar.edgeInteraction as? UIInteraction else { return }
         bar.removeInteraction(i)
         bar.edgeInteraction = nil
     }
+
+    #if os(iOS)
+    private static func titleScroller(for edge: Edge) -> ScrollView? {
+        guard #available(iOS 27.0, *), edge.edge == .top, let scroll = edge.scrollView as? ScrollView,
+              let route = ViewPresentation.controller(for: edge.bar, layout: true) as? any RouteSurface,
+              route.contentScrollView(for: .top) === scroll,
+              route.navigationController?.navigationBar.prefersLargeTitles == true,
+              route.navigationItem.largeTitleDisplayMode == .always else { return nil }
+        return scroll
+    }
+
+    private static func bindPull(of bar: NodeView, to scroll: ScrollView?) {
+        let old = bar.extras?.controlBarScroller
+        if old !== scroll {
+            let key = ObjectIdentifier(bar)
+            old?.pullingBars[key] = nil
+            bar.more.controlBarScroller = scroll
+            scroll?.pullingBars[key] = Weak(bar)
+        }
+        setPull(scroll.map(pull(of:)) ?? 0, on: bar)
+    }
+
+    private static func pull(of scroll: ScrollView) -> CGFloat {
+        scroll.scrollsItself ? max(0, -scroll.adjustedContentInset.top - scroll.contentOffset.y) : 0
+    }
+    #endif
+
+    /// UIKit stretches the large title as its scroller pulls past the adjusted top inset. Move the top control bar
+    /// through the same displacement from its reserved slot.
+    static func scrolled(_ scrollView: UIScrollView) {
+        #if os(iOS)
+        guard let scroll = scrollView as? ScrollView, !scroll.pullingBars.isEmpty, !NodeView.probingScroll else { return }
+        let pull = pull(of: scroll)
+        for bar in scroll.pullingBars.values {
+            if let view = bar.value { setPull(pull, on: view) }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private static func setPull(_ pull: CGFloat, on bar: NodeView) {
+        guard pull != bar.controlBarPull else { return }
+        bar.more.controlBarPull = pull
+        bar.applyTransform()
+    }
+    #endif
 
     /// A bar, held weakly: a view the pool keeps is cleaned when it is no bar.
     final class Weak { weak var value: NodeView?; init(_ value: NodeView) { self.value = value } }
