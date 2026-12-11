@@ -6,9 +6,13 @@ task: Refine the safe-area examples and their foldable layouts.
 
 The fitted sheet needed a scroll view inside its measured content and inset strips outside the scroll view. Measuring the sheet with its inset strips inside the scroll content left the strips with no height.
 
+UIKit can clip the old wrap of a native list subtitle for several frames after a fold narrows the cell. The list redraws multiline labels at the new width before UIKit animates the cell.
+
 ### Lean in
 
-The adaptive popover can fill the allocation UIKit gives it and let the native bar and scroller clear the system insets. The panes can draw the hinge from the native division region in window coordinates.
+The adaptive popover fills the allocation UIKit gives it. Its orange guides reach the edges of the presentation while the header and scroll content clear the insets. The panes draw the hinge from the native division region in window coordinates.
+
+The keyboard's translucent composer is a glass capsule around a transparent editor. The transcript reserves the composer's measured height and lets UIKit dismiss the keyboard interactively.
 
 ### Needed
 
