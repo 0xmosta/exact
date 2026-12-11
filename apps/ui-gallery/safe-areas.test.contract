@@ -10,7 +10,7 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   tap "safe-open-cover"
   clock settle
   expect text "inset-cover" == "Safe area: top 47 · right 16 · bottom 34 · left 24"
-  tap "safe-done"
+  tap "safe-cover-back"
   clock settle
   tap "safe-open-sheet"
   clock settle
@@ -22,6 +22,8 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   clock settle
   expect focused "safe-done"
   expect text "inset-fitted" == "Safe area: top 0 · right 16 · bottom 34 · left 24"
+  expect layout "strip-bottom" height == 34
+  expect layout "strip-right" width == 16
   expect tree has "safe-fitted-row-2"
   tap "safe-fitted-more"
   clock settle

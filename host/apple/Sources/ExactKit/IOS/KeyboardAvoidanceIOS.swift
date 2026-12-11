@@ -694,8 +694,17 @@ extension Presenter {
         if frame.maxY > visible.maxY { y += frame.maxY - visible.maxY } else if frame.minY < visible.minY { y -= visible.minY - frame.minY }
         y = min(max(y, -insets.top), max(-insets.top, list.contentSize.height + insets.bottom - list.bounds.height))
         let offset = PixelGrid.offset(CGPoint(x: list.contentOffset.x, y: y), in: list)
-        if ExactEnv.agentFreezes { list.contentOffset = offset } else { UIView.animate(withDuration: 0.25) { list.contentOffset = offset } }
-        carryRows(laying: list)
+        // Jump with the destination cells when the two ports do not overlap. UIKit lays out the
+        // destination immediately, so animating the offset through the intervening space shows no cells.
+        if ExactEnv.agentFreezes || abs(offset.y - list.contentOffset.y) >= visible.height {
+            UIView.performWithoutAnimation {
+                list.contentOffset = offset
+                carryRows(laying: list)
+            }
+        } else {
+            UIView.animate(withDuration: 0.25) { list.contentOffset = offset }
+            carryRows(laying: list)
+        }
     }
 
     /// The grouped list cell `node` is carried in: its collection view, the
