@@ -1149,6 +1149,7 @@ final class NavigationTabsIOSTests: XCTestCase {
         XCTAssertFalse(tabs.tabBar.isHidden)
         XCTAssertEqual(sv.contentInsetAdjustmentBehavior, .automatic)
         XCTAssertEqual(sv.convert(sv.bounds, to: second.view).maxY, second.view.bounds.maxY, accuracy: 0.5, "its scroll view reaches under the bar (LLP 1123 D13)")
+        XCTAssertEqual(sv.contentInset.bottom, 0, accuracy: 0.5, "UIKit supplies the bottom clearance")
         XCTAssertEqual(sv.adjustedContentInset.bottom, second.view.safeAreaInsets.bottom, accuracy: 0.5, "inset by the bar and the home indicator")
         XCTAssertGreaterThan(sv.adjustedContentInset.bottom, 40, "the bar's height and the indicator's")
         XCTAssertTrue(second.contentScrollView(for: .bottom) === sv, "the bar's edge follows it")

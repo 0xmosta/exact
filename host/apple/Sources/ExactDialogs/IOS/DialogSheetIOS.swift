@@ -340,6 +340,7 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         scroller.delegate = self
         scroller.frame = view.bounds
         scroller.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // The sheet's viewport fills its controller, so UIKit can inset both axes for the whole safe area
         scroller.contentInsetAdjustmentBehavior = .always
         view.addSubview(scroller)
         self.view = view
@@ -699,12 +700,6 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         let content = CGSize(width: max(port, origin.x + size.width),
                              height: max(box.height, origin.y + max(size.height, overflow)))
         if scroller.contentSize != content { scroller.contentSize = content }
-        let terms = ScrollInsetsIOS.Terms(reach: [0, 0, 0, 0], reserved: [nil, nil, nil, nil],
-                                          keyboard: [0, 0, 0, 0], bandReaches: [true, true, true, true],
-                                          container: [true, true, true, true])
-        var rows = ScrollInsetsIOS.Rows()
-        rows.adjustment = .always
-        ScrollInsetsIOS.write(scroller, in: view, terms: terms, rows: rows)
     }
 }
 
