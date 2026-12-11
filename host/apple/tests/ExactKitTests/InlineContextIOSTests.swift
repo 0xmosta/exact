@@ -369,15 +369,16 @@ final class InlineContextIOSTests: XCTestCase {
         try XCTUnwrap(node.superview).layer.removeAllAnimations()
     }
 
-    /// A lifted run from a resizing paragraph takes its words from the
-    /// screen so the preview respects the travelling clip.
-    func testARunInAResizingParagraphTakesTheScreen() throws {
+    /// A lifted run takes both pictures from the screen during a dissolve.
+    func testARunInADissolvingParagraphTakesItsWordsFromTheScreen() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the preview's picture and the window are drawn only in a scene's window") }
         let p = try presenter()
         defer { p.menus.reset(); window.isHidden = true }
         let node = try XCTUnwrap(p.views[2])
         waitFor("the paragraph is drawn") { node.textRasterSettled && node.shown == .showed }
-        try narrowForPreview(node, in: p)
+        let box = try narrowForPreview(node, in: p)
+        XCTAssertNotNil(box.inks?.animation(forKey: kCATransition))
+        XCTAssertTrue(try XCTUnwrap(box.lines?.presentation()).masksToBounds)
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let preview = try lift(p, node, at: rect)
         XCTAssertFalse(try XCTUnwrap(preview.view.subviews.first).isScreens, "the padding can still use copies")
@@ -397,14 +398,17 @@ final class InlineContextIOSTests: XCTestCase {
         ]))
         let node = try XCTUnwrap(p.views[2]), under = try XCTUnwrap(p.views[5])
         waitFor("both paragraphs are drawn") { node.textRasterSettled && under.textRasterSettled && under.shown == .showed }
-        try narrowForPreview(under, in: p)
+        let box = try narrowForPreview(under, in: p)
+        box.inks?.removeAnimation(forKey: kCATransition)
+        CATransaction.flush()
+        waitFor("the clip returns outside the dissolve layer") { box.lines?.superlayer === box }
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let preview = try lift(p, node, at: rect)
         XCTAssertTrue(try XCTUnwrap(preview.view.subviews.first).isScreens)
     }
 
-    /// Stop the paragraph at a narrowing's clipped frame while a preview lifts.
-    private func narrowForPreview(_ node: NodeView, in p: Presenter) throws {
+    /// Stop the paragraph near the end of a narrowing while a preview lifts.
+    private func narrowForPreview(_ node: NodeView, in p: Presenter) throws -> TextBoxLayer {
         p.viewport.layer.speed = 0
         p.viewport.layer.timeOffset = CACurrentMediaTime()
         CATransaction.flush()
@@ -417,10 +421,7 @@ final class InlineContextIOSTests: XCTestCase {
         let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
         p.viewport.layer.timeOffset = resize.beginTime + resize.duration * 0.97
         CATransaction.flush()
-        let clip = try XCTUnwrap(box.lines?.presentation())
-        let ink = try XCTUnwrap(node.textRasterLayer)
-        XCTAssertTrue(clip.masksToBounds)
-        XCTAssertLessThan(clip.frame.maxX, ink.frame.maxX)
+        return box
     }
 
     func testATranslucentParagraphsRunLiftsItsWordsTranslucent() throws {

@@ -837,7 +837,8 @@ extension NodeView {
             (old as? CoverageLayer)?.clear()
             old.removeFromSuperlayer()
             textRasterLayer = nil
-            if coverage != nil, textBoxLayer != nil, (style["content_transition"]?.string ?? "none") == "none" {
+            if coverage != nil, let box = textBoxLayer, !box.isResizingOrDissolving,
+               (style["content_transition"]?.string ?? "none") == "none" {
                 removeTextBox()
             }
         }
@@ -962,8 +963,7 @@ extension NodeView {
 
     /// Single-colour pixels mount as a bare `CoverageLayer` directly on this view's
     /// layer with no child `UIView` (LLP 1171 D7, expo/exact#3312). Multi-colour
-    /// pixels, a numeral roll, UIKit resize and vibrancy need a text box. Its inner
-    /// layer clips the ink and cast together during a resize.
+    /// pixels, a numeral roll, UIKit resize and vibrancy need a text box.
     func hostText(_ ink: CALayer) {
         // A box made here, a vibrancy view's too, takes its place at once.
         let made = textBoxLayer == nil
@@ -984,15 +984,13 @@ extension NodeView {
         if made { CATransaction.begin(); CATransaction.setDisableActions(true) }
         defer { if made { CATransaction.commit() } }
         let box = textBoxLayer ?? makeTextBox()
-        if let inks = box.inks, ink.superlayer !== inks { inks.addSublayer(ink) }
+        if let paint = box.paintLayer, ink.superlayer !== paint { paint.addSublayer(ink) }
         textRasterLayer = ink
         if box.superlayer == nil, syncVibrancy() == nil { mountTextBox() }
         placeTextRaster()
     }
 
-    /// The box, placed and sized as the paragraph's content box, moving and
-    /// resizing in UIKit's animation (`BoxPartLayer`). The lines layer clips
-    /// the ink and cast together during a resize.
+    /// The paragraph's content box follows UIKit's position and size animations (`BoxPartLayer`).
     private func makeTextBox() -> TextBoxLayer {
         let view = TextBoxView(), box = view.box
         textMore.rasterView = view
@@ -1024,7 +1022,7 @@ extension NodeView {
             box.position = specs.placedAt
             box.bounds = CGRect(origin: .zero, size: specs.placedSize)
             box.placeLines(around: specs.rasterReach, paintedFor: specs.paintedSize)
-            specs.rasterView?.inks.addSublayer(ink)
+            box.paintLayer?.addSublayer(ink)
             ink.frame = specs.inkFrame
             if let cast {
                 ink.superlayer?.insertSublayer(cast, below: ink)

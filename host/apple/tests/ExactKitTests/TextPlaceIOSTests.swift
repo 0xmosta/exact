@@ -4,7 +4,7 @@ import XCTest
 @testable import ExactKit
 
 /// A paragraph's box moves and resizes with UIKit. Its ink and cast keep
-/// their place in that box, clipped to its travelling size during a resize.
+/// their place, including when its words dissolve into a new wrap.
 final class TextPlaceIOSTests: XCTestCase {
     private var window: UIWindow?
     private var session: ExactSession?
@@ -18,7 +18,8 @@ final class TextPlaceIOSTests: XCTestCase {
     }
 
     /// A paragraph `style` `width` points wide in a 400-point window, its content box `box`, painted and shown.
-    private func paragraph(_ label: String, text: String, style: [String: Any] = [:], width: Double = 400, height: Double = 40, box: [Double]) throws -> (Presenter, NodeView) {
+    private func paragraph(_ label: String, text: String? = nil, runs: [InlineText] = [], style: [String: Any] = [:],
+                           width: Double = 400, height: Double = 40, box: [Double]) throws -> (Presenter, NodeView) {
         session?.destroy()
         window?.isHidden = true
         let session = ExactApp.shared.makeSession(label: label)
@@ -36,7 +37,7 @@ final class TextPlaceIOSTests: XCTestCase {
         paint.merge(style) { $1 }
         p.apply(wireBatch([
             ["op": "create", "id": 1, "kind": "view"],
-            ["op": "create", "id": 2, "kind": "text", "props": ["text": text], "style": paint],
+            ["op": "create", "id": 2, "kind": "text", "props": text.map { ["text": $0] } ?? [:], "style": paint],
             ["op": "children", "id": 1, "ids": [2]],
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": max(400, height)],
@@ -44,6 +45,7 @@ final class TextPlaceIOSTests: XCTestCase {
             ["op": "fieldContent", "id": 2, "rect": box],
         ]))
         let node = try XCTUnwrap(p.views[2])
+        if !runs.isEmpty { p.applyParagraph(2, runs) }
         p.paintVisibleText()
         p.textRasters.settleVisible([node])
         // A frame shows it: its ink has a presentation copy, and the view is
@@ -277,6 +279,266 @@ final class TextPlaceIOSTests: XCTestCase {
     }
     private static let fuji = "When seen at a distance, Mount Fuji presents a beautiful, nearly symmetric, often snow-capped profile and is Japan's tallest and most iconic mountain."
 
+    func testALatePaintFadesTheOldLineBeyondTheNarrowingBox() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "Core Animation draws the dissolve in a scene's window") }
+        let window = UIWindow(windowScene: scene), root = UIViewController()
+        self.window = window
+        root.view.backgroundColor = .white
+        window.rootViewController = root
+        let presenter = Presenter()
+        let paragraph = NodeView(id: 1, kind: "text", presenter: presenter)
+        paragraph.frame = CGRect(x: 30, y: 100, width: 288, height: 160)
+        root.view.addSubview(paragraph)
+        let text = TextBoxView(), ink = InkLayer()
+        paragraph.textMore.rasterView = text
+        paragraph.textBoxLayer = text.box
+        paragraph.mountTextBox()
+        text.inks.addSublayer(ink)
+        ink.anchorPoint = .zero
+        let words = Array(repeating: "MMMMMMMM", count: 6).joined(separator: " ") as NSString
+        let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 20))
+        func paint(_ width: CGFloat) {
+            text.frame.size = CGSize(width: width, height: 160)
+            ink.bounds = text.bounds
+            ink.contents = UIGraphicsImageRenderer(bounds: ink.bounds).image { _ in
+                words.draw(with: ink.bounds, options: .usesLineFragmentOrigin,
+                           attributes: [.font: font, .foregroundColor: UIColor.black], context: nil)
+            }.cgImage
+            text.box.placeLines(around: ink.bounds, paintedFor: ink.bounds.size)
+        }
+        window.makeKeyAndVisible()
+        paint(368)
+        CATransaction.flush()
+        waitFor("the old lines are in the window") { ink.presentation() != nil }
+        // The third word on the old first line, past the moving box and the new line
+        let strip = CGRect(x: 319, y: 100, width: 16, height: 25)
+        func darkness(in area: CGRect = strip) -> Int {
+            stripDarkness(in: window, area: area)
+        }
+
+        let before = darkness()
+        XCTAssertGreaterThan(before, 1_000, "the old word fills the strip")
+        let clock = root.view.layer
+        func seek(_ time: CFTimeInterval) {
+            clock.speed = 0
+            clock.beginTime = 0
+            clock.timeOffset = time
+            CATransaction.flush()
+        }
+        func resume(at time: CFTimeInterval) {
+            clock.beginTime = CACurrentMediaTime() - time
+            clock.timeOffset = 0
+            clock.speed = 1
+            CATransaction.flush()
+        }
+        seek(CACurrentMediaTime())
+        func narrowWithoutPaint() throws -> CAPropertyAnimation {
+            UIView.animate(withDuration: 0.4, delay: 0, options: .curveLinear) {
+                text.frame.size.width = 168
+                text.box.placeLines(around: ink.bounds, paintedFor: ink.bounds.size)
+            }
+            let animation = try resize(text.box)
+            seek(animation.beginTime + animation.duration / 2)
+            return animation
+        }
+        _ = try narrowWithoutPaint()
+        XCTAssertLessThan(try XCTUnwrap(text.box.presentation()).frame.maxX + paragraph.frame.minX, strip.minX)
+        XCTAssertEqual(darkness(), 0, "the travelling box clips the old line before the paint arrives")
+
+        UIView.animate(withDuration: 0.4, delay: 0, options: .curveLinear) {
+            text.frame.size.width = 368
+            text.box.placeLines(around: ink.bounds, paintedFor: ink.bounds.size)
+        }
+        CATransaction.flush()
+        XCTAssertLessThan(try XCTUnwrap(text.box.presentation()).frame.maxX + paragraph.frame.minX, strip.minX)
+        XCTAssertEqual(darkness(), 0, "the old raster stays clipped when the resize reverses before repaint")
+        text.box.removeAllAnimations()
+        CATransaction.flush()
+
+        let animation = try narrowWithoutPaint()
+        paint(168)
+        text.box.showNewPixels(sameWords: true)
+        CATransaction.flush()
+        seek(animation.beginTime + animation.duration * 0.55)
+        let fading = darkness()
+        XCTAssertGreaterThan(fading, before / 4, "the old word is still visible beyond the travelling box")
+        XCTAssertLessThan(fading, before * 3 / 4, "the old word has faded")
+
+        let inside = CGRect(x: 302, y: strip.minY, width: 16, height: strip.height)
+        let visible = darkness(in: inside)
+        XCTAssertGreaterThan(visible, 1_000, "the old word still reaches the authored edge")
+        paragraph.applyStyle(["overflow_x": "hidden", "overflow_y": "hidden"])
+        CATransaction.flush()
+        XCTAssertEqual(darkness(), 0, "authored overflow clips the same fading picture")
+        XCTAssertGreaterThan(darkness(in: inside), visible * 9 / 10, "the portion inside the authored edge still shows")
+
+        paragraph.applyStyle([:])
+        text.box.removeAllAnimations()
+        CATransaction.flush()
+        XCTAssertEqual(darkness(), 0, "the word leaves the strip when the fade ends")
+
+        let held = UIViewPropertyAnimator(duration: 0.4, curve: .linear) {
+            text.frame.size.width = 368
+            text.box.placeLines(around: ink.bounds, paintedFor: ink.bounds.size)
+        }
+        held.startAnimation()
+        held.pauseAnimation()
+        held.fractionComplete = 0.5
+        XCTAssertEqual(try resize(text.box).speed, 0)
+        paint(368)
+        text.box.showNewPixels(sameWords: true)
+        CATransaction.flush()
+        let heldFade = try XCTUnwrap(text.inks.animation(forKey: kCATransition))
+        seek(heldFade.beginTime + heldFade.duration * 0.98)
+        let heldWidth = try XCTUnwrap(text.box.presentation()).bounds.width
+        XCTAssertLessThan(heldWidth + paragraph.frame.minX, strip.minX)
+        XCTAssertEqual(darkness(), 0, "the incoming word stops at the held edge just before the fade ends")
+
+        resume(at: heldFade.beginTime + heldFade.duration)
+        waitFor("the dissolve ends while the widening is held", cap: 5) {
+            text.inks.animation(forKey: kCATransition) == nil && text.box.lines?.presentation()?.masksToBounds == true
+        }
+        XCTAssertEqual(try XCTUnwrap(text.box.presentation()).bounds.width, heldWidth, accuracy: 0.02)
+        XCTAssertEqual(darkness(), 0, "the strip stays empty after the fade ends")
+        held.stopAnimation(true)
+        text.box.removeAllAnimations()
+        CATransaction.flush()
+        XCTAssertLessThanOrEqual(abs(darkness() - before), before / 20, "the word is whole again at the wide size")
+
+        seek(clock.convertTime(CACurrentMediaTime(), from: nil))
+        UIView.animate(withDuration: 0.4, delay: 0, options: .curveLinear) {
+            paint(168)
+            text.box.showNewPixels(sameWords: true)
+        }
+        let narrowing = try resize(text.box)
+        let turn = narrowing.beginTime + narrowing.duration * 0.55
+        seek(turn)
+        let atTurn = darkness()
+        XCTAssertGreaterThan(atTurn, before / 4)
+        XCTAssertLessThan(atTurn, before * 3 / 4)
+        UIView.animate(withDuration: 1, delay: 0, options: .curveLinear) {
+            paint(368)
+            text.box.showNewPixels(sameWords: true)
+        }
+        CATransaction.flush()
+        XCTAssertLessThan(try XCTUnwrap(text.box.presentation()).bounds.width + paragraph.frame.minX, strip.minX)
+        XCTAssertLessThanOrEqual(abs(darkness() - atTurn), before / 10, "the reversal starts from the fading word on screen")
+        seek(turn + narrowing.duration * 0.25)
+        XCTAssertLessThan(try XCTUnwrap(text.box.presentation()).bounds.width + paragraph.frame.minX, strip.minX)
+        XCTAssertLessThan(darkness(), before * 3 / 4, "the wide wrap cannot make the third word opaque past the turning edge")
+
+        let fadeEnd = narrowing.beginTime + narrowing.duration
+        seek(fadeEnd - narrowing.duration * 0.02)
+        XCTAssertLessThan(try XCTUnwrap(text.box.presentation()).bounds.width + paragraph.frame.minX, strip.minX)
+        XCTAssertLessThan(darkness(), before / 10, "the word outside the edge fades away even as the box widens again")
+        resume(at: fadeEnd)
+        waitFor("the clip returns outside the completed dissolve", cap: 5) {
+            text.lines.superlayer === text.box && text.lines.presentation()?.masksToBounds == true
+        }
+        seek(clock.convertTime(CACurrentMediaTime(), from: nil))
+        XCTAssertLessThan(try XCTUnwrap(text.box.presentation()).bounds.width + paragraph.frame.minX, strip.minX)
+        XCTAssertEqual(darkness(), 0, "the incoming word has yet to reach the strip")
+
+        text.box.removeAllAnimations()
+        paint(168)
+        CATransaction.flush()
+        UIView.animate(withDuration: 0.4, delay: 0, options: .curveLinear) {
+            paint(368)
+            text.box.showNewPixels(sameWords: true)
+        }
+        let widening = try resize(text.box)
+        let retargetTime = widening.beginTime + widening.duration / 2
+        seek(retargetTime)
+        XCTAssertEqual(darkness(), 0, "the wide paint stays inside the moving box during the dissolve")
+
+        let narrowingDuration = 20.0
+        UIView.animate(withDuration: narrowingDuration, delay: 0, options: .curveLinear) {
+            text.frame.size.width = 200
+            text.box.placeLines(around: ink.bounds, paintedFor: ink.bounds.size)
+        }
+        CATransaction.flush()
+        // Resume past the dissolve's end with time left on the retargeted resize
+        resume(at: retargetTime + narrowingDuration * 0.75)
+        waitFor("the dissolve ends before the next paint", cap: 5) {
+            text.inks.animation(forKey: kCATransition) == nil
+        }
+        let shown = try XCTUnwrap(text.box.presentation())
+        XCTAssertGreaterThan(shown.bounds.width, 200, "the retargeted box is still narrowing")
+        XCTAssertLessThan(shown.frame.maxX + paragraph.frame.minX, strip.minX)
+        XCTAssertEqual(darkness(), 0, "the wide ink stops at the travelling edge while the next paint is pending")
+    }
+
+    func testCoverageRepaintStaysClippedDuringAHeldWidening() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "Core Animation draws the held box in a scene's window") }
+        let word = String(repeating: "M", count: 9)
+        func runs(firstColor: [Double]) throws -> [InlineText] {
+            var first = InlineStyle(), second = InlineStyle()
+            try first.set("font_size", .number(20))
+            try second.set("font_size", .number(20))
+            try first.set("text_color", .array(firstColor.map { .number($0) }))
+            try second.set("text_color", .array([0, 0, 0, 255].map { .number($0) }))
+            return [InlineText(id: 10, parent: 2, props: ["text": word + " "], style: first, handlers: [], paints: true),
+                    InlineText(id: 11, parent: 2, props: ["text": word], style: second, handlers: [], paints: true)]
+        }
+        let (p, node) = try paragraph("text-held-coverage", runs: runs(firstColor: [180, 0, 0, 255]),
+                                      height: 260, box: [0, 100, 168, 160])
+        let window = try XCTUnwrap(window)
+        p.viewport.backgroundColor = .white
+        let box = try XCTUnwrap(node.textBoxLayer)
+        XCTAssertFalse(node.textRasterLayer is CoverageLayer, "the two colours use an RGBA raster")
+        let strip = CGRect(x: 282, y: 100, width: 12, height: 30)
+        stop(p)
+        let held = UIViewPropertyAnimator(duration: 0.4, curve: .linear) {
+            p.apply(wireBatch(self.geometry(368, height: 160, left: 0, top: 100)))
+        }
+        held.startAnimation()
+        defer { if held.state == .active { held.stopAnimation(true) } }
+        held.pauseAnimation()
+        held.fractionComplete = 0.5
+        XCTAssertEqual(try resize(box).speed, 0)
+        let heldWidth = try XCTUnwrap(box.presentation()).bounds.width
+        XCTAssertLessThan(heldWidth, strip.minX)
+        XCTAssertEqual(stripDarkness(in: window, area: strip), 0, "the held edge clips the strip before publication")
+
+        p.applyParagraph(2, try runs(firstColor: [0, 0, 0, 255]))
+        p.paintVisibleText()
+        p.textRasters.settleVisible([node])
+        CATransaction.flush()
+        XCTAssertTrue(node.textRasterLayer is CoverageLayer, "the same words now use coverage")
+        XCTAssertEqual(stripDarkness(in: window, area: strip), 0, "coverage publication keeps the held strip clear")
+        XCTAssertTrue(node.textBoxLayer === box, "the replacement stays in the held box")
+        let fade = try XCTUnwrap(box.inks?.animation(forKey: kCATransition))
+        stop(p, at: fade.beginTime + fade.duration * 0.98)
+        XCTAssertEqual(stripDarkness(in: window, area: strip), 0, "the strip is clear just before the dissolve ends")
+
+        let clock = p.viewport.layer
+        clock.beginTime = CACurrentMediaTime() - (fade.beginTime + fade.duration)
+        clock.timeOffset = 0
+        clock.speed = 1
+        CATransaction.flush()
+        waitFor("the dissolve completes with the box still held") {
+            box.lines?.superlayer === box && box.lines?.presentation()?.masksToBounds == true
+        }
+        XCTAssertEqual(try XCTUnwrap(box.presentation()).bounds.width, heldWidth, accuracy: 0.02)
+        XCTAssertEqual(stripDarkness(in: window, area: strip), 0, "the strip stays clear after the dissolve ends")
+        held.stopAnimation(false)
+        held.finishAnimation(at: .end)
+        CATransaction.flush()
+        XCTAssertGreaterThan(stripDarkness(in: window, area: strip), 1_000, "the wide word reaches the strip at the destination")
+    }
+
+    private func stripDarkness(in window: UIWindow, area: CGRect) -> Int {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        let image = UIGraphicsImageRenderer(bounds: area, format: format).image { _ in
+            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+        }
+        let bytes = CapturePixels.bytes(image.cgImage)
+        XCTAssertFalse(bytes.isEmpty)
+        return stride(from: 0, to: bytes.count, by: 4).reduce(0) { $0 + 255 - Int(bytes[$1]) }
+    }
+
     private func geometry(_ width: Double, height: Double = 200, left: Double = 16, top: Double = 0) -> [[String: Any]] {
         [["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": width + 32, "h": height + top],
          ["op": "fieldContent", "id": 2, "rect": [left, top, width, height]]]
@@ -337,16 +599,15 @@ final class TextPlaceIOSTests: XCTestCase {
         let clip = try XCTUnwrap(lines.presentation(), file: file, line: line)
         let ink = try XCTUnwrap(node.textRasterLayer, file: file, line: line)
         XCTAssertFalse(shown.masksToBounds, file: file, line: line)
-        XCTAssertTrue(lines.masksToBounds, file: file, line: line)
         XCTAssertTrue(clip.masksToBounds, file: file, line: line)
         XCTAssertEqual(clip.frame.minX, -left, accuracy: 0.02, file: file, line: line)
         XCTAssertLessThanOrEqual(clip.frame.minY, 0, file: file, line: line)
         XCTAssertLessThanOrEqual(clip.frame.minY, ink.frame.minY + 0.02, file: file, line: line)
         XCTAssertEqual(clip.frame.maxX, shown.bounds.width + right, accuracy: right == 0 ? 0.02 : 0.5, file: file, line: line)
         XCTAssertEqual(clip.frame.maxY, shown.bounds.height + bottom, accuracy: bottom == 0 ? 0.02 : 0.5, file: file, line: line)
-        XCTAssertTrue(ink.superlayer === box.inks, file: file, line: line)
+        XCTAssertTrue(ink.superlayer === box.paintLayer, file: file, line: line)
         let pixels = try XCTUnwrap(ink.presentation(), file: file, line: line)
-        let at = shown.convert(pixels.frame.origin, from: clip)
+        let at = shown.convert(pixels.frame.origin, from: pixels.superlayer)
         XCTAssertEqual(at.x, ink.frame.minX, accuracy: 0.01, file: file, line: line)
         XCTAssertEqual(at.y, ink.frame.minY, accuracy: 0.01, file: file, line: line)
         return shown.frame
@@ -431,8 +692,8 @@ final class TextPlaceIOSTests: XCTestCase {
         }
     }
 
-    /// A delayed widening shows its new lines at the old width while it waits.
-    func testDelayedResizeHasNewPixelsAndClipsAtTheStartingSize() throws {
+    /// A delayed widening holds the old picture at the old width while it waits.
+    func testDelayedResizeHoldsAtTheStartingWidth() throws {
         let (p, node) = try paragraph("text-relaid-delay", text: Self.fuji, width: 200, height: 200, box: [16, 0, 168, 200])
         let before = try XCTUnwrap(node.textRaster)
         stop(p)
@@ -482,7 +743,7 @@ final class TextPlaceIOSTests: XCTestCase {
     /// After a single widening finishes, overflow is visible again at rest.
     func testTheClipIsRemovedWhenAResizeFinishes() throws {
         let (p, node) = try paragraph("text-relaid-ends", text: Self.fuji, width: 200, height: 200, box: [16, 0, 168, 200])
-        spring(p, geometry(368))
+        spring(p, [["op": "props", "id": 2, "set": ["text": "Wulingyuan"]]] + geometry(368))
         let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
         _ = try resize(box)
         XCTAssertTrue(lines.masksToBounds)
@@ -501,7 +762,9 @@ final class TextPlaceIOSTests: XCTestCase {
     func testAnInterruptedClipIsReleasedWhenTheBoxResizeIsGone() throws {
         let (p, node) = try paragraph("text-relaid-interrupted-end", text: "Mount Fuji", width: 200, height: 200, box: [16, 0, 168, 200])
         stop(p)
-        UIView.animate(withDuration: 0.3) { p.apply(wireBatch(self.geometry(368))) }
+        UIView.animate(withDuration: 0.3) {
+            p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "Wulingyuan"]]] + self.geometry(368)))
+        }
         let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
         let animation = try resize(box)
         lines.speed = 0
@@ -564,13 +827,14 @@ final class TextPlaceIOSTests: XCTestCase {
         try assertUnclipped(box)
     }
 
-    /// A paragraph with two overlapping size animations stays clipped when
-    /// the shorter one ends, and shows overflow again after the longer one ends.
-    func testTheClipStaysUntilBothOverlappingResizesFinish() throws {
+    func testTheClipResumesAfterTheDissolveUntilTheLastResizeFinishes() throws {
         let (p, node) = try paragraph("text-relaid-overlap", text: "Mount Fuji", width: 200, height: 200, box: [16, 0, 168, 200])
+        stop(p)
         UIView.animate(withDuration: 0.3) { p.apply(wireBatch(self.geometry(368))) }
+        p.textRasters.settleVisible([node])
         let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
         _ = try resize(box)
+        XCTAssertNotNil(box.inks?.animation(forKey: kCATransition))
         let second = CABasicAnimation(keyPath: "bounds.size")
         second.isAdditive = true
         second.fromValue = NSValue(cgSize: CGSize(width: 0, height: -20))
@@ -581,8 +845,12 @@ final class TextPlaceIOSTests: XCTestCase {
         box.add(second, forKey: "height resize")
         XCTAssertNotNil(lines.animation(forKey: "bounds.size"))
         XCTAssertNotNil(lines.animation(forKey: "height resize"))
+        p.viewport.layer.timeOffset = 0
+        p.viewport.layer.speed = 1
         CATransaction.flush()
-        waitFor("the shorter resize finishes", cap: 5) { lines.animation(forKey: "bounds.size") == nil }
+        waitFor("the shorter resize finishes and the remaining resize clips", cap: 5) {
+            lines.animation(forKey: "bounds.size") == nil && lines.presentation()?.masksToBounds == true
+        }
         XCTAssertNotNil(lines.animation(forKey: "height resize"))
         let shown = try assertClip(node)
         XCTAssertEqual(shown.width, 368, accuracy: 0.02)

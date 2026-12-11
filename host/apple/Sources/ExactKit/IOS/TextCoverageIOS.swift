@@ -178,30 +178,22 @@ extension CoverageLayer: DrawnContents {
     var drawingInputs: [AnyObject] { coverage.map { [$0.mask, $0.color] } ?? [] }
 }
 
-/// A UIKit hierarchy for the text's box, the layer that clips its ink and
-/// cast while UIKit resizes the box, and the layer inside it that holds them.
+/// The text's UIKit box and the layers that clip and dissolve its ink and cast.
 final class TextBoxView: UIView {
-    private final class LinesView: UIView {
-        override class var layerClass: AnyClass { InkLayer.self }
-    }
     override class var layerClass: AnyClass { TextBoxLayer.self }
-    let lines: UIView = LinesView(frame: .zero)
-    /// The ink and cast's layer, where a fade between two of their pictures
-    /// runs inside the clip (`TextBoxLayer.showNewPixels`). It has no size: its
-    /// sublayers keep the lines' coordinates, and a transition draws them all.
+    let lines = InkLayer()
     let inks = InkLayer()
     var box: TextBoxLayer { layer as! TextBoxLayer }
 
     init() {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
-        lines.isUserInteractionEnabled = false
-        addSubview(lines)
-        lines.layer.addSublayer(inks)
-        box.lines = lines.layer
+        layer.addSublayer(lines)
+        lines.addSublayer(inks)
+        box.lines = lines
         box.inks = inks
         box.anchorPoint = .zero
-        lines.layer.anchorPoint = .zero
+        lines.anchorPoint = .zero
         inks.anchorPoint = .zero
     }
 
