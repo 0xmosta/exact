@@ -439,7 +439,7 @@ extension NavigationHost: NavigationHosting {
     }
     func pairedFallback(in view: UIView) -> (bottom: CGFloat, field: CGRect?)? {
         #if os(iOS)
-        guard let route = ViewPresentation.controller(for: view) as? RouteController,
+        guard let route = ViewPresentation.controller(for: view, layout: true) as? RouteController,
               let (bottom, occupancy) = pairedFallbackOccupancy(for: route, in: view) else { return nil }
         let field = occupancy.bar.isNull || route.node.props["keyboardAvoidance"] == "none" ? nil : occupancy.bar
         return (bottom, field)
