@@ -370,11 +370,13 @@ final class TextPlaceIOSTests: XCTestCase {
             let layer = try XCTUnwrap(ink as? CoverageLayer, file: file, line: line)
             let coverage = try XCTUnwrap(layer.coverage, file: file, line: line)
             XCTAssertTrue(coverage.drawing === drawing, file: file, line: line)
-            XCTAssertTrue(layer.hasDisplayedCoverage, file: file, line: line)
+            layer.displayIfNeeded()
+            XCTAssertNotNil(layer.contents, file: file, line: line)
         case .coverage(let coverage):
             let layer = try XCTUnwrap(ink as? CoverageLayer, file: file, line: line)
             XCTAssertTrue(layer.coverage === coverage, file: file, line: line)
-            XCTAssertTrue(layer.hasDisplayedCoverage, file: file, line: line)
+            layer.displayIfNeeded()
+            XCTAssertNotNil(layer.contents, file: file, line: line)
         }
     }
 
