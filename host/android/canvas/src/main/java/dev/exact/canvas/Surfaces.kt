@@ -228,6 +228,8 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
     var covering: (Boolean) -> Unit = {}
     /** Whether a surface's window is over the page now. */
     val open: Boolean get() = shown != null
+    /** The window answering accessibility reads, or null when the page is in front. */
+    val frontSerial: Int? get() = shown?.serial
 
     /** One surface as it shows: its window, and whether exact2 already knows it is going. */
     private class Shown(

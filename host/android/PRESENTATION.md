@@ -600,9 +600,11 @@ accessibility, has a node provider, or has such a descendant (`viewExposedForAx`
 failing closed). A request that names a `target`, as `expect name` and `tree --ax <target>` do, keeps only the
 target's ancestors and descendants (`axTargetScope`) before the eight-entry cap; the walk stays whole.
 
-The reader replies `spanned` when the tree it holds is older than the stamp: a stream held back for a native
-view's copy (`Natives.prepare`) holds the accessibility and field statements that came with it
-(`ExactActivity.axBehind`). The driver then reads again, at most twice. It also reads `state` before and after
+The reader replies `spanned` until the first accessibility statement arrives and whenever its window serial
+differs from the window in front. This includes a page statement arriving before a surface closes and a close
+arriving before the page statement. An empty tree for the matching window is a complete answer.
+A stream held back for a native view's copy (`Natives.prepare`) also holds its accessibility and field
+statements and triggers `spanned` (`ExactActivity.axBehind`). The driver then reads again, at most twice. It also reads `state` before and after
 the walk and reads again when the surface or the top sheet moved between them, and it checks a surface
 window's walk against `state.surface`: the window, an alert's root, and the rows the window shows. The reader
 reports no in-page modality, so the driver takes it from `state`: an open modal dialog
