@@ -556,7 +556,10 @@ export function install(exact, { passive = false } = {}) {
         // The browser's own traversal (LLP 1038 D11); popstate reaches the app.
         if (req.history) {
           const routes = pageHistory();
-          if (routes) return routes.travel(document.getElementById('exact-root')?.querySelector('[navigationBack]'), req.history);
+          if (routes) {
+            const target = req.id == null ? document.getElementById('exact-root')?.querySelector('[navigationBack]') : views.get(req.id);
+            return routes.travel(target, req.history);
+          }
           history.go(req.history);
           await new Promise(r => setTimeout(r, 300));
           return { history: req.history, delivery: 'platform' };
