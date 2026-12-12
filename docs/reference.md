@@ -3591,6 +3591,9 @@ For a phone, replace the example with the server's reachable LAN or HTTPS
 URL. Device builds require a connected, provisioned phone. `--url` overrides
 `EXACT_DEV_PLAN` for this launch; it does not change the app's production origin.
 An external app uses these commands with `EXACT_APP_DIR` set as usual.
+On Windows, set `$env:EXACT_DEV_PLAN` to the server URL or a local plan file
+before `bun exact.mjs windows --run`. The development window follows edits
+and carries compatible state. `EXACT_PLAN` selects a plan only at launch.
 Plans and assets reload through the native URL loader. Admitted TypeScript
 module clients reload logic on web/macOS/iOS/Linux/Android (`bun exact.mjs
 android --run --url <url>`); declared Rust modules reload on

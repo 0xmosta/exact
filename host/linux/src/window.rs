@@ -23,9 +23,8 @@ mod spec;
 mod tray;
 mod tray_wire;
 
-use crate::event_loop::LocalPlan;
 use crate::{WindowBackend, X11Refused};
-use exact_painted::app::{boot_presenter, Config, LaunchArgument};
+use exact_painted::app::{boot_presenter, Config, LaunchArgument, LocalPlan};
 use exact_painted::desktop::WindowSettings;
 use exact_painted::presenter::top::StatusMenuAction;
 use exact_painted::presenter::{wall_since, Presenter};

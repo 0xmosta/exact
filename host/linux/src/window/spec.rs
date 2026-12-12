@@ -2,8 +2,7 @@
 //! 2026-12-02; LLP 1015 §7). Pure Rust so the state machine, receipt parsing, token expiry,
 //! and presenter page-visibility transitions are unit-tested on macOS too.
 
-use crate::event_loop::LocalPlan;
-use exact_painted::app::LaunchArgument;
+use exact_painted::app::{LaunchArgument, LocalPlan};
 use exact_painted::presenter::SubmittedFrame;
 use exact_painted::Presenter;
 use exact_runner::DataSource;
