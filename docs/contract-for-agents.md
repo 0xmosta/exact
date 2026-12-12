@@ -8640,7 +8640,8 @@ shows. `projectId` is the app's EAS project ID, the ID that
 `extra.eas.projectId` holds for EAS builds. Observe has parts for Apple
 platforms, Android, Linux and the web, and none for Windows: an app that
 declares Windows or builds for it stops with `app.json launch: observe has no
-windows launch part`. These settings are optional:
+windows launch part`. The watch app configured by `app.json`'s `watch` field
+links no launch parts, so it sends no Observe data. These settings are optional:
 
 - `endpoint`: the server that receives the data. The default is
   `https://o.expo.dev`.
@@ -8705,8 +8706,9 @@ An action sends the app's own data with these commands:
   the attributes before it. The severity is `trace`, `debug`, `info` (the
   default), `warn`, `error` or `fatal`.
 - `observeAttributes(Attributes(...))` sets the attributes that each later
-  event, feedback and metric carries. Each call replaces the whole set; it
-  does not add to it.
+  event, feedback and metric carries. On Apple platforms,
+  `expo.updates.download_time` omits these attributes. Each call replaces
+  the whole set.
 - `observeError(message, type)` reports an error. Only the message is
   necessary. An error does not carry the attributes that `observeAttributes`
   set.
