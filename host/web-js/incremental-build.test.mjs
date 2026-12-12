@@ -6,13 +6,13 @@
 import { afterEach, expect, test } from 'bun:test';
 import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  rmSync, writeFileSync,
+  renameSync, rmSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBuild } from './build.mjs';
-import { createBuildCache } from './build-cache.mjs';
+import { compilerFingerprint, createBuildCache } from './build-cache.mjs';
 import { build as devBuild } from './dev.mjs';
 import { createCargoWatcher, stopBuildWorker } from './dev-incremental.mjs';
 import { resolveApp } from '../../scripts/app.mjs';
@@ -666,6 +666,18 @@ test.each(['app.forma', 'leaf.contract'])('a change to %s during compile invalid
   if (design) writeFileSync(path, 'forma demo\n'); else rmSync(path);
   cache.savePlan(before, { gen, appDir });
   expect(cache.restorePlan(key(), join(appDir, 'restored'))).toBeNull();
+});
+
+test('a replacement compiler with the same size and mtime changes the fingerprint', () => {
+  const cmd = join(makeTemp('web-compiler-'), 'compiler');
+  const bytes = Buffer.alloc(256 * 1024 + 1);
+  for (const version of [1, 2]) {
+    bytes[bytes.length - 1] = version;
+    writeFileSync(cmd + '.next', bytes);
+    utimesSync(cmd + '.next', 1700000000, 1700000000);
+    renameSync(cmd + '.next', cmd);
+    expect(compilerFingerprint({ cmd })).toBe(Bun.SHA256.hash(bytes, 'hex'));
+  }
 });
 
 test('cargo run can rebuild the compiler without changing the command', () => {

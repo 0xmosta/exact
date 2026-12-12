@@ -95,7 +95,7 @@ const inputIdentity = info => info && [info.dev, info.ino, info.mode, info.size,
 
 // A reader can distinguish executable inputs. Readability is tested by opening the file.
 const buildMode = mode => mode & 0o170111;
-function sha256(path, size = 0) {
+export function sha256(path, size = 0) {
   const hash = createHash('sha256'), chunk = 256 * 1024;
   if (size <= chunk) return hash.update(readFileSync(path)).digest('hex');
   const block = Buffer.allocUnsafe(chunk), fd = openSync(path, 'r');

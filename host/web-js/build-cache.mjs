@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { appSourceFiles } from '../../scripts/app-imports.mjs';
+import { sha256 } from '../../scripts/cargo-dep-info.mjs';
 import { contractReadReceipt } from '../../scripts/web-build.mjs';
 import { applySiteBase, HOST_WEB_GLUE, localImports, writeFalse } from './glue.mjs';
 
@@ -71,19 +72,17 @@ const sha = (...parts) => {
   return h.digest('hex');
 };
 
-function fileSha(path, useStatCache = false) {
+function fileSha(path, cache) {
   try {
     const st = statSync(path);
     if (!st.isFile()) return null;
-    if (useStatCache && Date.now() - st.mtimeMs >= 2000) {
-      const stamp = `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`;
-      const hit = memGet(sharedMem.fileSha, path);
-      if (hit && hit.stamp === stamp) return hit.digest;
-      const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
-      memSet(sharedMem.fileSha, path, { stamp, digest });
-      return digest;
-    }
-    return createHash('sha256').update(readFileSync(path)).digest('hex');
+    if (!cache || (cache === sharedMem.fileSha && Date.now() - st.mtimeMs < 2000)) return sha256(path, st.size);
+    const stamp = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+    const hit = memGet(cache, path);
+    if (hit?.stamp === stamp) return hit.digest;
+    const digest = sha256(path, st.size);
+    memSet(cache, path, { stamp, digest });
+    return digest;
   } catch { return null; }
 }
 
@@ -118,22 +117,9 @@ function pruneBucket(dir, maxEntries) {
   } catch { /* best-effort pruning */ }
 }
 
-/** Stable content digest of an executable/file, cached in memory by (path, size, mtimeMs). */
 export function compilerFingerprint(compiler) {
   if (!compiler?.cmd) return 'none';
-  try {
-    const real = realpathSync.native(compiler.cmd);
-    const st = statSync(real);
-    const tag = `${real}:${st.size}:${st.mtimeMs}`;
-    let digest = memGet(sharedMem.compilerHash, tag);
-    if (!digest) {
-      digest = createHash('sha256').update(readFileSync(real)).digest('hex');
-      memSet(sharedMem.compilerHash, tag, digest);
-    }
-    return digest;
-  } catch {
-    return sha('raw', compiler.cmd);
-  }
+  return fileSha(compiler.cmd, sharedMem.compilerHash) ?? sha('raw', compiler.cmd);
 }
 
 function hashPaths(paths, useStatCache = false) {
@@ -141,7 +127,7 @@ function hashPaths(paths, useStatCache = false) {
   for (const p of paths) {
     h.update(p);
     h.update('\0');
-    const d = useStatCache ? fileSha(p, true) : null;
+    const d = useStatCache ? fileSha(p, sharedMem.fileSha) : null;
     if (d !== null) {
       h.update(d);
     } else {
@@ -266,7 +252,7 @@ function snapshotPathStat(path, knownSha = null) {
     const ls = lstatSync(path);
     const link = ls.isSymbolicLink() ? readlinkSync(path) : null;
     if (ls.isFile() || (ls.isSymbolicLink() && statSync(path).isFile())) {
-      return { exists: true, kind: 'file', link, sha256: knownSha ?? fileSha(path, true) };
+      return { exists: true, kind: 'file', link, sha256: knownSha ?? fileSha(path, sharedMem.fileSha) };
     }
     return { exists: true, kind: 'other', link, sha256: null };
   } catch {
