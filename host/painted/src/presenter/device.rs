@@ -11,6 +11,8 @@ pub struct Device {
     pub night: bool,
     /// The person's font scale: 1 unless they asked for larger or smaller text.
     pub font_scale: f32,
+    /// Android's 16 sp in dp, including the platform's nonlinear scaling.
+    pub root_font_size: f32,
     /// Android's touch-exploration reading, a proxy for a screen reader (LLP 1039 D10).
     pub screen_reader: exact_runner::ScreenReader,
     /// Orientation of the display hosting the reader.
@@ -263,7 +265,7 @@ impl<D: DataSource> Presenter<D> {
     ///
     /// - night mode is the system's scheme (`setScheme("system")` and
     ///   `prefers-color-scheme` follow it);
-    /// - the font scale is the root font size, 16 times it;
+    /// - the root uses Android's 16 sp. The raw scale sets accessibilityTextSize;
     /// - the locale is the viewer's place, which chooses the app's string
     ///   table and its dates, except under the agent, whose drive names the
     ///   place;
@@ -327,14 +329,13 @@ impl<D: DataSource> Presenter<D> {
     fn finish_device_settings(&mut self, device: &Device) -> Option<String> {
         let prev_text_scale = self.text_scale;
         let mut error = None;
-        if device.font_scale.is_finite() && device.font_scale > 0.0 {
-            self.text_scale = device.font_scale;
+        if device.root_font_size.is_finite() && device.root_font_size > 0.0 {
+            self.text_scale = device.root_font_size / ROOT_FONT_SIZE as f32;
             let font_err = if self
                 .active_pin()
                 .is_none_or(|pin| pin.root_font_size.is_none())
             {
-                let px = ROOT_FONT_SIZE * f64::from(device.font_scale);
-                self.set_root_font_size(px)
+                self.set_root_font_size(f64::from(device.root_font_size))
             } else {
                 None
             };
@@ -343,7 +344,7 @@ impl<D: DataSource> Presenter<D> {
                 error = font_err;
             } else {
                 // A field the shell hosts starts at the scaled size too (D8).
-                error = error.or(self.scale_field_font(device.font_scale));
+                error = error.or(self.scale_field_font(self.text_scale));
                 error = error.or(self.fit_bars());
             }
         }

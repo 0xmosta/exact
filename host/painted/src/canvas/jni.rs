@@ -166,6 +166,7 @@ macro_rules! canvas_jni {
                 _class: jclass,
                 night: jboolean,
                 font_scale: jfloat,
+                root_font_size: jfloat,
                 locale: jstring,
                 rtl: jboolean,
                 hour24: jboolean,
@@ -184,6 +185,7 @@ macro_rules! canvas_jni {
                 let device = $crate::presenter::Device {
                     night: night == JNI_TRUE,
                     font_scale,
+                    root_font_size,
                     orientation: $crate::presenter::ScreenOrientation::from_code(orientation as u32),
                     screen_reader: $crate::presenter::ScreenReader::from_bits(screen_reader as u32),
                     locale: string(env, locale),

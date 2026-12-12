@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.util.TypedValue
 import android.view.View
 import android.view.accessibility.AccessibilityManager
 
@@ -17,6 +18,8 @@ internal data class Device(
     val night: Boolean,
     /** The person's font scale (Settings, Display size and text). */
     val fontScale: Float,
+    /** Android scales sp nonlinearly from API 34. Keep the 16 sp root in dp separate from the setting. */
+    val rootFontSize: Float,
     /** The first of the device's locales, a BCP 47 tag, and whether it is laid out right to left. */
     val locale: String,
     val rtl: Boolean,
@@ -50,7 +53,7 @@ internal data class Device(
      * committed without refusal, and records [PointerWatch.lastDevice] only on success. */
     fun tell(finePointer: Int, seq: Long = 0): Boolean {
         val (d, fl) = cachedLocaleInfo(javaLocale, hour24)
-        val accepted = Native.configure(night, fontScale, locale, rtl, hour24, noAnimations, boldText, highContrast, touch, tv, touchSlop, d, fl, screenReader, orientation, finePointer)
+        val accepted = Native.configure(night, fontScale, rootFontSize, locale, rtl, hour24, noAnimations, boldText, highContrast, touch, tv, touchSlop, d, fl, screenReader, orientation, finePointer)
         PointerWatch.finishDevice(this, accepted, seq)
         return accepted
     }
@@ -77,9 +80,11 @@ internal data class Device(
             val hour24 = android.text.format.DateFormat.is24HourFormat(context)
             val primaryLocale = config.locales.takeUnless { it.isEmpty }?.get(0) ?: context.resources.configuration.locales[0]
             val tv = tv(config)
+            val metrics = context.resources.displayMetrics
             return Device(
                 night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
                 fontScale = config.fontScale,
+                rootFontSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, metrics) / metrics.density,
                 locale = primaryLocale.toLanguageTag(),
                 rtl = config.layoutDirection == View.LAYOUT_DIRECTION_RTL,
                 hour24 = hour24,

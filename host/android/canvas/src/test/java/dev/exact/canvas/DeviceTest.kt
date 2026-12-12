@@ -43,6 +43,17 @@ class DeviceTest {
                 enabled ?: (android.animation.ValueAnimator.getDurationScale() != 0f)
         }
     }
+    @Test fun rootFollowsAndroidBodyTextWhileTheSettingStaysRaw() {
+        val app = RuntimeEnvironment.getApplication()
+        for (scale in listOf(1f, 1.3f, 2f)) {
+            val context = app.createConfigurationContext(Configuration().apply { fontScale = scale })
+            val device = Device.read(context)
+            val body = android.widget.TextView(context).apply { textSize = 16f }
+            assertEquals(scale, device.fontScale, 0f)
+            assertEquals(body.textSize / context.resources.displayMetrics.density, device.rootFontSize, 0.001f)
+        }
+    }
+
     @Test fun orientationReadsTheContextsOwnDisplay() {
         val app = RuntimeEnvironment.getApplication()
         val id = ShadowDisplayManager.addDisplay("w800dp-h480dp-land-mdpi")
