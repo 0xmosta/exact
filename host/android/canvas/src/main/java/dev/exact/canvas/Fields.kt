@@ -1106,6 +1106,12 @@ internal class Fields(context: Context) : FrameLayout(context) {
         val own = MotionEvent.obtain(e)
         intoField(f)
         own.transform(readerToField)
+        // An up after scrolling can focus the field, reveal its old caret and open the keyboard.
+        // Let EditText measure the drag and cancel only the tap that would end it.
+        if (own.actionMasked == MotionEvent.ACTION_UP && f.multiline && !f.text.isFocused && !keeps) {
+            val start = android.text.method.Touch.getInitialScrollY(f.text, f.text.text)
+            if (start >= 0 && start != f.text.scrollY) own.action = MotionEvent.ACTION_CANCEL
+        }
         f.text.dispatchTouchEvent(own)
         own.recycle()
     }

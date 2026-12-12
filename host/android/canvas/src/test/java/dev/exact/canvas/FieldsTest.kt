@@ -336,6 +336,32 @@ class FieldsTest {
     }
 
     @Config(shadows = [ScrollTouchTest.Host::class])
+    @Test fun firstDragScrollsTheTextareaWithoutFocusingItAndATapStillFocuses() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val fields = Fields(activity)
+        activity.setContentView(fields)
+        fields.told(statement(listOf(Told(1, 0f, 0f, 200f, 120f, 1, flags = 1, value = "line\n".repeat(40)))))
+        val text = fields.text(1)!!
+        text.setSelection(0)
+        text.scrollTo(0, 0)
+        fun touch(action: Int, y: Float) {
+            val event = MotionEvent.obtain(0, 0, action, 100f, y, 0)
+            try { assertTrue(fields.touch(event)) } finally { event.recycle() }
+            if (action == MotionEvent.ACTION_DOWN) assertTrue(fields.under(fields.serial, 1))
+        }
+        assertFalse(text.isFocused)
+        touch(MotionEvent.ACTION_DOWN, 100f)
+        touch(MotionEvent.ACTION_MOVE, 20f)
+        assertTrue(text.scrollY > 0)
+        touch(MotionEvent.ACTION_UP, 20f)
+        assertFalse(text.isFocused)
+        assertTrue(text.scrollY > 0)
+        touch(MotionEvent.ACTION_DOWN, 60f)
+        touch(MotionEvent.ACTION_UP, 60f)
+        assertTrue(text.isFocused)
+    }
+
+    @Config(shadows = [ScrollTouchTest.Host::class])
     @Test fun keyboardZeroForHostedReadOnlyFieldPreservesFocusAndSelection() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         activity.intent.putExtra("warm", "0")
