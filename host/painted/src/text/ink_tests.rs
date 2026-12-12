@@ -449,6 +449,23 @@ fn raster_nested_scroll_clip_bounds_work_and_pop_restores_parent() {
 }
 
 #[test]
+fn a_small_index_groups_adjacent_lines_without_losing_their_ink() {
+    let mut engine = engine();
+    let p = engine.layout(&spec(&"before\n\nafter\n".repeat(41)), Some(220.0));
+    let mut cache = p.ink.borrow_mut();
+    cache.reset(&engine.catalog.borrow().ink_catalog, 1.);
+    cache.index =
+        ink::Index::with_limit(&mut engine.catalog.borrow_mut(), &p, 1., 1024).map(Into::into);
+    drop(cache);
+    assert!((1..=1024).contains(&p.ink_capacity_bytes()));
+    let all = p.paint_glyphs(&palette()).count();
+    for y in [0.25, -p.height / 2., 128. - p.height] {
+        let visits = compare(&mut engine, &p, &palette(), View::at(y, 1.), None);
+        assert!(visits > 0 && visits < all / 2);
+    }
+}
+
+#[test]
 fn refused_index_keeps_full_paint_without_rebuilding_until_scale_changes() {
     let mut engine = engine();
     let p = engine.layout(&spec(&"bounded metadata\n".repeat(100)), Some(220.0));
