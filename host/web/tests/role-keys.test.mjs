@@ -99,7 +99,7 @@ const CODES = { Tab: 9, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRigh
 const ids = node => [node.id, ...(node.children ?? []).flatMap(ids)];
 const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)];
 // The attributes kernel/tests/it/role_keys.rs maps; it refuses any other, and so does this.
-const ATTRIBUTES = ['disabled', 'aria-disabled', 'aria-checked', 'aria-selected', 'aria-orientation', 'tabindex', 'inert', 'href', 'hidden'];
+const ATTRIBUTES = ['disabled', 'aria-label', 'aria-disabled', 'aria-checked', 'aria-selected', 'aria-orientation', 'tabindex', 'inert', 'href', 'hidden'];
 const mount = c => {
   if (c.axis !== undefined && c.axis !== 'vertical') throw new Error(`${c.name}: unknown orientation override ${c.axis}`);
   const unknown = nodes(c.tree).flatMap(n => Object.keys(n.attrs ?? {})).filter(name => !ATTRIBUTES.includes(name));

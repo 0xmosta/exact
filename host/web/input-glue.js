@@ -83,10 +83,12 @@ function typeAhead(root, event) {
   const el = event.target, menu = el?.closest?.('[role="menu"]'), key = event.key;
   const fresh = menu !== typedMenu?.deref() || menu?.exactOpened !== typedOpened || event.timeStamp - typedAt > 500;
   if (!menu || !root.contains(menu) || [...key].length !== 1 || el.matches("input, textarea, select, [contenteditable]") || fresh && key === " ") { if (fresh && menu) typed = "", typedMenu = null; return false; }
+  const rows = roversOf(menu);
+  if (el !== menu && !rows.includes(el)) return false;
   typed = (fresh ? "" : typed) + key.toLocaleLowerCase();
   typedAt = event.timeStamp; typedMenu = new WeakRef(menu); typedOpened = menu.exactOpened;
   const quiet = menu.hasAttribute("data-exact-quiet"), letter = /^(.)\1*$/u.exec(typed)?.[1];
-  const items = [...menu.querySelectorAll('[role^="menuitem"]')].filter(item => item.closest('[role="menu"]') === menu && (item === el && !quiet || radioUsable(item) && menuRowFocusable(item)));
+  const items = rows.filter(item => item === el && !quiet || radioUsable(item) && menuRowFocusable(item));
   const at = quiet ? 0 : items.indexOf(el) + (letter ? 1 : 0);
   const label = item => (item.getAttribute("aria-label") ?? item.textContent).trim().toLocaleLowerCase();
   const next = items.slice(at).concat(items.slice(0, at)).find(item => (quiet || !letter || item !== el) && label(item).startsWith(letter ?? typed));
