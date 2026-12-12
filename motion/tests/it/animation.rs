@@ -659,6 +659,8 @@ fn a_scroll_timeline_holds_its_consumer_at_its_scrollers_offset() {
         Some(0.0),
         "a scroller never given an offset is at its start"
     );
+    e.set_scroll_offset(SCROLLER, 50.0, 0.0);
+    assert_eq!(opacity(&mut e), None, "the start fill stays put");
     e.set_scroll_offset(SCROLLER, 200.0, 0.0);
     assert_eq!(opacity(&mut e), Some(0.5));
     e.set_scroll_offset(SCROLLER, 200.0, 80.0);

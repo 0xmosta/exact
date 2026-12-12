@@ -464,12 +464,11 @@ impl Engine {
             play.clocked = false;
             // The source owns its time: nothing waits for a frame.
             play.pending = None;
-            // Keep the true hold time. Past the end, the sample stays fixed
-            // once subtracting the delay reaches the full active duration.
-            let past_end =
-                |t: f64| t > end && t - play.animation.delay >= play.animation.active_duration();
-            moved |= play.hold.replace(local).is_none_or(|previous| {
-                previous.to_bits() != local.to_bits() && !(past_end(previous) && past_end(local))
+            // Keep the real time for a later timeline switch. While a fill
+            // holds the same sample, scrolling need not repaint it.
+            moved |= play.hold.replace(local).is_none_or(|old| {
+                old.to_bits() != local.to_bits()
+                    && play.animation.sample_time(old) != play.animation.sample_time(local)
             });
         }
         self.schedule_animations(node);
