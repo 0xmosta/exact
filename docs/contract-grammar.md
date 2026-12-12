@@ -1388,7 +1388,14 @@ host's tree marks it (`[focused]` in `agent <host> tree`): after a key moves the
 dialog returns it.
 
 `expect sample "badge" at 4 5 == "#1280e0" within 2` reads a painted pixel
-four points from the left and five from the top of the badge. Colors are
+four points from the left and five from the top of the badge. The point must
+lie inside its border box. To check a shadow outside the box, use
+`expect sample screen at 22 45.5 == "#ddd2fa"`. This measures from the
+top-left of the visible viewport in points, even where no node covers the
+pixel. The point must lie inside the viewport. Quoted `"screen"` still
+names a node with that testId.
+
+Colors are
 sRGB `#rrggbb` (opaque) or `#rrggbbaa`. The optional tolerance is the
 largest allowed difference in each 8-bit channel, from 0 through 255.
 On Apple this includes the last frame of a GPU canvas and hosted `iframe`
