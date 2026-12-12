@@ -161,8 +161,9 @@ function unboxed(v) {
 // What `JSON.stringify` writes for `v` under `key` (a name, or an array's index): its `toJSON`'s value,
 // a wrapper's primitive, null for a non-finite number, 0 for -0, and undefined for what it leaves out.
 function json(v, key) {
-  if ((v !== null && typeof v === 'object') || typeof v === 'bigint') {
-    if (typeof v.toJSON === 'function') v = v.toJSON(String(key));
+  if ((v !== null && typeof v === 'object') || typeof v === 'function' || typeof v === 'bigint') {
+    const hook = v.toJSON;
+    if (typeof hook === 'function') v = Reflect.apply(hook, v, [String(key)]);
     if (v !== null && typeof v === 'object' && Object.getPrototypeOf(v) !== Object.prototype && !Array.isArray(v)) v = unboxed(v);
   }
   if (typeof v === 'number') return isFinite(v) ? v + 0 : null;
@@ -211,7 +212,7 @@ function written(v, t) {
 // The answer as a native host receives it, the text `JSON.stringify` writes (js/src/binary.js), checked as
 // js/value's `decode_tree` checks it. Revalidate every answer: freezing a proxy does not freeze its serialization behavior.
 const checked = (name, v, t) => {
-  const w = written(json(v, '') ?? null, t);
+  const w = written(json(v, 'value') ?? null, t);
   if (w === OUT) throw Object.assign(new Error(`\`${name}\` answered outside its shape: ${fault}`), { kind: 'Unavailable', [Shaped]: true });
   return w;
 };
