@@ -34,7 +34,6 @@ use exact_runner::DataSource;
 use smithay_client_toolkit::reexports::client::backend::ObjectData;
 use std::cell::Cell;
 use std::io::Write;
-use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -1234,8 +1233,7 @@ fn draw_frame<D: DataSource + Default>(
         return Ok(());
     }
     let size = view.window.inner_size();
-    let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-    else {
+    if size.width == 0 || size.height == 0 {
         if !session.presented {
             if let Some(watchdog) = x11_watchdog.as_deref() {
                 watchdog.set_armed(true);
@@ -1251,17 +1249,8 @@ fn draw_frame<D: DataSource + Default>(
     if p.needs_animation_frame() {
         p.tick(now);
     }
-    let frame = p.display_frame().ok_or("a frame is already pending")?;
+    let (frame, width, height) = spec::next_visible_frame(p)?;
     let pixels = frame.as_ref();
-    if (pixels.width(), pixels.height()) != (size.width, size.height) {
-        return Err(format!(
-            "painted frame is {}x{} for a {}x{} window",
-            pixels.width(),
-            pixels.height(),
-            width,
-            height,
-        ));
-    }
     if !session.presented {
         if let Some(watchdog) = x11_watchdog.as_deref() {
             watchdog.set_armed(true);

@@ -4,8 +4,10 @@
 
 use crate::event_loop::LocalPlan;
 use exact_painted::app::LaunchArgument;
+use exact_painted::presenter::SubmittedFrame;
 use exact_painted::Presenter;
 use exact_runner::DataSource;
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 /// Activation tokens received from a panel (`ProvideXdgActivationToken`) or
@@ -360,11 +362,26 @@ fn deliver_settled_launch_documents<D: DataSource>(
     }
 }
 
+/// Size the surface from the submitted pixels. During a resize the window can
+/// already report the next extent. Present and acknowledge this frame before
+/// the resize event requests the next one.
+pub(crate) fn next_visible_frame<D: DataSource>(
+    presenter: &mut Presenter<D>,
+) -> Result<(SubmittedFrame, NonZeroU32, NonZeroU32), String> {
+    let frame = presenter
+        .display_frame()
+        .ok_or("a frame is already pending")?;
+    let pixels = frame.as_ref();
+    let width = NonZeroU32::new(pixels.width()).ok_or("painted frame has no width")?;
+    let height = NonZeroU32::new(pixels.height()).ok_or("painted frame has no height")?;
+    Ok((frame, width, height))
+}
+
 /// Complete a visible desktop frame, report its presentation instant, and settle
 /// same-turn runnable work before opening any queued launch document.
 pub(crate) fn complete_visible_frame<D: DataSource>(
     presenter: &mut Presenter<D>,
-    frame: &exact_painted::presenter::SubmittedFrame,
+    frame: &SubmittedFrame,
     presented_ms: f64,
     data: impl Fn() -> D,
 ) -> (bool, Option<String>) {
