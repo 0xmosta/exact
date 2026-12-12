@@ -1297,6 +1297,23 @@ impl<D: DataSource> Presenter<D> {
         self.bar_target(id).is_some()
     }
 
+    /// The part of the page between the active shell bars (LLP 1115.001
+    /// D11). Called after bar_node has synced their window frames.
+    pub(super) fn between_bars(&self, height: f32) -> Option<(f32, f32)> {
+        let origin = self.page_origin().1;
+        let (mut top, mut bottom) = (0.0_f32, height);
+        for &which in self.bar_channels() {
+            if let Some((_, [_, y, _, h])) = self.bar_targets(which) {
+                if which == BOTTOM {
+                    bottom = bottom.min(y - origin);
+                } else {
+                    top = top.max(y + h - origin);
+                }
+            }
+        }
+        (top < bottom && (top > 0.0 || bottom < height)).then_some((top, bottom))
+    }
+
     /// The box in the window, points, of the bar's target that stands for
     /// `id`: where a menu its button opens hangs.
     pub(super) fn bar_box(&mut self, id: ViewId) -> Option<Rect4> {
