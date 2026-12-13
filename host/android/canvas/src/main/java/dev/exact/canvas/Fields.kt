@@ -281,6 +281,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
             val (features, end) = string(w, afterAxes)
             seen.add(id)
             var f = fields[id]
+            val created = f == null
             // A view made for a field exact2 already knows (the activity was made again) starts at exact2's count
             // of its edits, and so takes the value told with it.
             if (f == null) f = make(id, generation).also { it.edits = w[i + 12]; it.answered = it.edits }
@@ -305,12 +306,16 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 quiet = true
                 try { style(f, w, look, placeholder, autocomplete, family, axes, features) } finally { quiet = false }
             }
+            // DynamicLayout splits the initial text into drawing blocks. Filling an empty
+            // layout afterward makes one block that the first edit redraws in full.
+            val initialText = created && f.multiline && value.isNotEmpty()
+            if (initialText) replace(f, value, false)
             if (sized || (f.w > 0 && f.h > 0 && f.text.layout == null)) size(f) else if (shown) f.dirty = true
             position(f)
             // The value answers the field's newest edit, or it is older than what the person has typed since.
             val current = w[i + 12] == f.edits
             if (current) {
-                if (value != f.text.text.toString()) replace(f, value, f.answered != f.edits)
+                if (!initialText && value != f.text.text.toString()) replace(f, value, f.answered != f.edits)
                 if (!f.composing) f.answered = f.edits
             }
             val rev = w[look + 15]

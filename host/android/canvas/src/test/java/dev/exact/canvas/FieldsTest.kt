@@ -67,6 +67,17 @@ class FieldsTest {
         }
     }
 
+    @Config(shadows = [ComposingHost::class])
+    @Test fun aLongTextareaStartsWithMoreThanOneDrawingBlock() {
+        val fields = Fields(RuntimeEnvironment.getApplication())
+        val value = "A line of text\n".repeat(256)
+        fields.told(statement(listOf(Told(1, 0f, 0f, 320f, 180f, 1, flags = 1, value = value))))
+        val layout = fields.text(1)!!.layout
+        // Robolectric exposes the blocks that Android's editor records as separate render nodes.
+        val blocks = layout.javaClass.getMethod("getNumberOfBlocks").invoke(layout) as Int
+        assertTrue("Expected a paragraph break between drawing blocks, got $blocks", blocks > 1)
+    }
+
     @Test fun anOlderStatementCannotMoveTheCaretInANewerEdit() {
         val fields = Fields(RuntimeEnvironment.getApplication())
         fields.told(statement())
