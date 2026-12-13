@@ -92,7 +92,7 @@ export const HELP = {
   status: {line:'the game\'s web and prove runs: phase and elapsed time', usage:'bun exact.mjs status', flags:[], body:'Lists the game\'s web and prove invocations with their phase, elapsed time, previous duration and exit status.', example:'bun exact.mjs status'},
   dev: {
     line: 'dev server with live reload and platform keys',
-    usage: 'bun exact.mjs dev [--ios|--mac|--android|--open] [--sim <udid|name>] [--port <n>] [--lan] [--no-interactive]',
+    usage: 'bun exact.mjs dev [--ios|--mac|--android|--open] [--sim <udid|name>|--phone <udid|name>] [--port <n>] [--lan] [--no-interactive]',
     get flags() { return HELP.web.flags; },
     get more() { return HELP.web.more; },
     get internal() { return HELP.web.internal; },
@@ -114,6 +114,7 @@ Pass --ios, --mac, --android or --open to launch a platform as soon as the serve
     ],
     more: [
       ['--ios · --mac · --android · --open · --sim <udid|name> · --no-interactive', 'launch a platform once listening (iOS, macOS and Android follow it for live reload); --sim picks the simulator; --no-interactive disables TTY keys'],
+      ['--phone <udid|name>', 'i launches on this connected iPhone (or EXACT_PHONE) instead of a simulator, at EXACT_PHONE_URL: this loop\'s address on the phone\'s network'],
       ['--allow-host <name>', 'also answer to this host name (a tunnel\'s); repeatable'],
       ['--remote <host:port>', 'with a design: a TLS-only listener for paired remote clients (a certificate made for this run; its fingerprint printed)'],
       ['--trust-tunnel <port>', 'with a design: a loopback port for a tunnel you run; only paired tokens work through it'],
