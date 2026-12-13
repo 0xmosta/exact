@@ -121,8 +121,23 @@ test('hourly metrics record a passing gate over budget as a violation', () => {
   expect(gateMetric(29, 30, ['fmt'])[2]).toContain('VIOLATION: fmt');
 });
 
+const workflow = name => Bun.YAML.parse(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8'));
+
+test.each(['ci', 'tests', 'docs', 'docs-preview-cleanup', 'docs-preview-publish'])('%s pins actions and scopes credentials', name => {
+  const { jobs, permissions } = workflow(name);
+  for (const [id, job] of Object.entries(jobs)) {
+    const pushes = name === 'docs' && id === 'routes-pr';
+    if (!pushes && !name.startsWith('docs-preview')) expect(job.permissions ?? permissions).toEqual({ contents: 'read' });
+    for (const { run, uses, with: inputs } of job.steps) {
+      if (run?.includes('hermes-lean-sys-installer')) expect(run.split(' -- ')[0]).toContain('--locked');
+      if (uses && !uses.startsWith('./')) expect(uses).toMatch(/@[0-9a-f]{40}$/);
+      if (uses?.startsWith('actions/checkout@')) expect(inputs?.['persist-credentials'] ?? true).toBe(pushes);
+    }
+  }
+});
+
 test('hourly hosted tests leave macOS runners to the blocking gate and fleet', () => {
-  const workflow = Bun.YAML.parse(readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8'));
-  expect(Object.values(workflow.jobs).some(job => /macos/.test(job['runs-on']))).toBe(false);
-  expect(workflow.jobs.linux['runs-on']).toBe('ubuntu-24.04');
+  const { jobs } = workflow('tests');
+  expect(Object.values(jobs).some(job => /macos/.test(job['runs-on']))).toBe(false);
+  expect(jobs.linux['runs-on']).toBe('ubuntu-24.04');
 });
