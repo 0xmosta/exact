@@ -328,11 +328,11 @@ test('tinted rasters fit and position like images through static and bound sourc
     const squareSymbol = 'symbol:icon||0 0 24 24|M0 0H24V24H0Z|';
     writeFileSync(resolve(dir, 'app.contract'), `component App
   state changed = false
-  state invalid = "var(--missing) 75%"
-  state invalidFallback = "var(--missing, bogus) 75%"
+  state invalid = "env(missing) 75%"
+  state invalidFallback = "env(missing, bogus) 75%"
   state region = "env(safe-area-inset-left, 90px) top"
   state mixedCaseFit = "CoNtAiN"
-  state fallbackFit = "var(--missing, none)"
+  state fallbackFit = "env(missing, none)"
   action change
     changed = not changed
   view
@@ -398,8 +398,8 @@ test('tinted rasters fit and position like images through static and bound sourc
         ['untinted-default', 'none', '50% 50%'],
         ['untinted-region', 'none', 'env(safe-area-inset-left, 90px) top'],
         ['bound-region', 'none', 'env(safe-area-inset-left, 90px) top'],
-        ['invalid', 'none', 'var(--missing) 75%'],
-        ['invalid-fallback', 'none', changed ? '7px 11px' : 'var(--missing, bogus) 75%'],
+        ['invalid', 'none', 'env(missing) 75%'],
+        ['invalid-fallback', 'none', changed ? '7px 11px' : 'env(missing, bogus) 75%'],
         ['static', 'none', 'env(safe-area-inset-left, 90px) top'],
         ['bound', changed ? 'contain' : 'none', changed ? 'right bottom' : '7px 11px'],
         ['style', changed ? 'none' : 'scale-down', changed ? '1em 0' : '7px 11px'],

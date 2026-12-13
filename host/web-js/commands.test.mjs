@@ -359,8 +359,8 @@ test.each([false, true])('a saved scheme waits beneath a grid copy pin (wasm: %s
   const boot = glueDeclarations(source('../web/wasm/boot.js'), ['restoreStore', 'bootNow', 'reportColors']);
   const client = glueNode(source('./dev.mjs'), n => n.type === 'VariableDeclarator' && n.id.name === 'client' && n.init);
   const boundary = glueNode(source('./dev.mjs'), n => n.type === 'FunctionDeclaration' && n.id.name === 'replacementBoundary' && n);
-  const script = new Function('INSPECT_EVENTS', 'replacementBoundary', 'engagement', 'agentParameters', 'editQuery', 'whenRendered',
-    `return (${client})(0, null, {epoch: 'fixture'})`)([], boundary, engagement, agentParameters, editQuery, whenRendered)
+  const script = new Function('app', 'INSPECT_EVENTS', 'replacementBoundary', 'engagement', 'agentParameters', 'editQuery', 'whenRendered',
+    `return (${client})(0, null, {epoch: 'fixture'})`)({ id: 'fixture' }, [], boundary, engagement, agentParameters, editQuery, whenRendered)
     .replace(/^<script>|<\/script>$/g, '');
   const pin = glueNode(wasm ? source('../web/dev.js') : script, n => n.type === 'VariableDeclarator' && n.id.name === 'pin' && n.init);
   const server = Bun.serve({ port: 0, fetch(request) {
