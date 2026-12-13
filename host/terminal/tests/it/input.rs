@@ -928,3 +928,74 @@ fn focused_link_underline_stops_at_out_of_flow_descendants() {
         "position=absolute label must not inherit an ancestor's focus underline"
     );
 }
+
+const PROMPT: &str = r#"component Prompt
+  state draft = ""
+  action write(v: string)
+    draft = v
+  view
+    column
+      textarea value=draft input=write appearance="none" autofocus=true width="10ch" rows=4
+      text "ready"
+"#;
+
+#[cfg(unix)]
+#[test]
+fn textarea_up_after_a_paste_edits_the_column_on_screen() {
+    let mut pty = Pty::spawn("prompt", PROMPT);
+    pty.until("ready");
+    pty.write("\x1b[200~界ab\r\nxy\x1b[201~\x1b[AX".as_bytes());
+    pty.until("X");
+    assert!(pty.text().contains("界Xab"), "{}", pty.text());
+}
+
+#[test]
+fn textarea_arrows_follow_the_painted_cells() {
+    use exact_terminal::host::{Host, Key, Mode};
+    for (value, steps) in [
+        (
+            "abcdefghij",
+            vec![("ArrowUp", (0, 0)), ("ArrowDown", (0, 1))],
+        ),
+        (
+            "abcdefghijk",
+            vec![("ArrowLeft", (0, 1)), ("ArrowUp", (0, 0))],
+        ),
+        (
+            "abcdefghi界",
+            vec![("ArrowLeft", (0, 1)), ("ArrowUp", (0, 0))],
+        ),
+        (
+            "abcde\nx\n界界",
+            vec![
+                ("ArrowUp", (1, 1)),
+                ("ArrowUp", (4, 0)),
+                ("ArrowDown", (1, 1)),
+                ("ArrowDown", (4, 2)),
+            ],
+        ),
+        ("ab\rx", vec![("ArrowUp", (1, 0)), ("ArrowDown", (1, 1))]),
+        (
+            "abcdefghij\n",
+            vec![("ArrowLeft", (9, 0)), ("ArrowRight", (0, 1))],
+        ),
+        (
+            "abcde\nx\n界界",
+            vec![
+                ("ArrowUp", (1, 1)),
+                ("ArrowLeft", (0, 1)),
+                ("ArrowUp", (0, 0)),
+            ],
+        ),
+        ("界ab\nx", vec![("ArrowUp", (0, 0)), ("ArrowDown", (1, 1))]),
+    ] {
+        let plan = contract::compile_terminal(PROMPT).unwrap();
+        let mut host = Host::boot(plan, (), Mode::Fullscreen, 20, 6).unwrap();
+        host.arm = false;
+        host.paste(value);
+        for (key, cell) in steps {
+            host.key(Key::Named(key));
+            assert_eq!(host.frame().grid.cursor, Some(cell), "{value:?} {key}");
+        }
+    }
+}
