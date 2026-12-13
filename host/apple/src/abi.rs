@@ -645,7 +645,7 @@ impl<D: DataSource> Bridge<D> {
             .checked_add(receipt_len)
             .and_then(|n| n.checked_add(module_len));
         if total != Some(self.input.len())
-            || plan_len > 32 * 1024 * 1024
+            || plan_len > 64 * 1024 * 1024
             || receipt_len > 1024 * 1024
             || module_len > 32 * 1024 * 1024
         {

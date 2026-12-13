@@ -31,7 +31,7 @@ impl Paired {
         let module = Self::module(receipt, bytecode, None, expected_app, expected_grants)?;
         let meta: Value = serde_json::from_str(receipt).map_err(|e| e.to_string())?;
         let card = &meta["plan"];
-        if plan.len() > 32 << 20
+        if plan.len() > 64 << 20
             || card["file"] != "app.plan"
             || card["bytes"].as_u64() != Some(plan.len() as u64)
             || card["sha256"].as_str() != Some(&format!("{:x}", Sha256::digest(plan)))
@@ -88,7 +88,7 @@ impl Paired {
         }
         if let Some((kind, plan)) = entry {
             let card = &meta["plans"][kind];
-            if plan.len() > 32 << 20
+            if plan.len() > 64 << 20
                 || card["file"] != format!("plans/{kind}.plan")
                 || card["bytes"].as_u64() != Some(plan.len() as u64)
                 || card["sha256"].as_str() != Some(&format!("{:x}", Sha256::digest(plan)))
