@@ -48,6 +48,13 @@ classes instead of the published Android AAR and call
 `transport::initialize_android` before TLS; an uninitialized consumer receives
 an error.
 
+## Native roots
+
+The portable transports use the same `rustls-native-certs` 0.8 as the platform
+verifier. Keep the roots the loader read even if another source failed. Fall
+back to the compiled-in roots only if none are usable. Replay the mixed store
+test in `transport/trust_tests.rs` on refresh.
+
 ## Distrusted emSign keys
 
 Off Android, the portable transports trust what `webpki-roots` compiles in when
