@@ -92,7 +92,7 @@ ${presses.map(([id, property]) => `      link href="/unvisited"
     const built = spawnSync(compiler, ['js', resolve(dir, 'app.contract'), '-o', dir], { encoding: 'utf8' });
     expect(built.status, `build the compiler first: cargo build -p exact-web-js\n${built.stderr || built.error || ''}`).toBe(0);
     const rendered = spawnSync(renderBin, ['--plan', resolve(dir, 'app.plan'), '/'], { encoding: 'utf8' });
-    expect(rendered.status, `build the renderer first: cargo build --profile host-dev -p caltrain-linux --bin caltrain-render\n${rendered.stderr || rendered.error || ''}`).toBe(0);
+    expect(rendered.status, `build the renderer first: cargo build --profile host-dev -p caltrain-web --bin caltrain-render\n${rendered.stderr || rendered.error || ''}`).toBe(0);
     const wasm = JSON.parse(rendered.stdout);
     expect(wasm.error).toBeUndefined();
     const wasmGlue = readFileSync(resolve(root, 'host/web/glue.js'), 'utf8');

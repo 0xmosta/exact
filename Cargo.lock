@@ -904,7 +904,6 @@ dependencies = [
  "exact-linux-update",
  "exact-logic",
  "exact-painted",
- "exact-render",
  "exact-update-trust-gate",
  "ibex2-sqlite",
 ]
@@ -928,6 +927,7 @@ dependencies = [
  "exact-kernel",
  "exact-logic",
  "exact-plan",
+ "exact-render",
  "exact-runner",
  "exact-web",
  "exact-web-capabilities",

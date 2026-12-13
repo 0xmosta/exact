@@ -420,7 +420,7 @@ component App
       });
     };
     if (how === 'rust') {
-      const child = Bun.spawn(['cargo', 'build', '--profile', 'host-dev', '-p', 'caltrain-linux', '--bin', 'caltrain-render'], {cwd: root, env: cargoEnvironment(), stdout: 'pipe', stderr: 'pipe'});
+      const child = Bun.spawn(['cargo', 'build', '--profile', 'host-dev', '-p', 'caltrain-web', '--bin', 'caltrain-render'], {cwd: root, env: cargoEnvironment(), stdout: 'pipe', stderr: 'pipe'});
       const [status, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       expect(status, stdout + stderr).toBe(0);
     }

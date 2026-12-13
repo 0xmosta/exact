@@ -490,7 +490,7 @@ component App
     } else if (wasm) {
       // The retained target's document composer, with its own origin-scoped runner key, built from this checkout and run
       // as host/web/build.mjs runs it.
-      const rendered = spawnSync('cargo', ['run', '-q', '-p', 'caltrain-linux', '--bin', 'caltrain-render', '--', '--plan', resolve(dist, 'app.plan'),
+      const rendered = spawnSync('cargo', ['run', '-q', '-p', 'caltrain-web', '--bin', 'caltrain-render', '--', '--plan', resolve(dist, 'app.plan'),
         '--shell', resolve(root, 'host/web/index.html'), '--build'], { cwd: root, env: { ...process.env, BUN: process.execPath, EXACT_UPDATE_TRUST: 'development' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       expect(rendered.status, rendered.stdout + rendered.stderr).toBe(0);
       const document = JSON.parse(rendered.stdout.trim());
