@@ -659,15 +659,7 @@ pub struct SurfaceFindings {
 /// Compile a terminal entry (LLP 1101 D2): the terminal profile's refusals,
 /// every one, then the ordinary compile.
 pub fn compile_path_terminal(path: &Path) -> Result<Plan, Vec<CompileError>> {
-    let src = read_source(path).map_err(|e| vec![e])?;
-    let app_root = app_root(path)?;
-    let (file, sources) = sources::load(path, &src, &app_root)?;
-    terminal::check(&file).map_err(|all| {
-        all.into_iter()
-            .map(|e| sources.resolve(e))
-            .collect::<Vec<_>>()
-    })?;
-    compile_path_checked(path, &src, false, true, Profile::Terminal).map(|(plan, _)| plan)
+    compile_entry(path, None)
 }
 
 /// Compile an app's watch entry (LLP 1126.002 D4): its own file, whose first
@@ -676,28 +668,49 @@ pub fn compile_path_terminal(path: &Path) -> Result<Plan, Vec<CompileError>> {
 /// navigation bar's (LLP 1141.004 D1), as a terminal entry is its own file
 /// (LLP 1101 D2).
 pub fn compile_watch(app: &Path, entry: &manifest::WatchEntry) -> Result<Plan, Vec<CompileError>> {
-    let path = app.join(&entry.source);
-    let src = read_source(&path).map_err(|e| vec![e])?;
-    let (file, sources) = sources::load(&path, &src, &app_root(&path)?)?;
-    watch::check(&file).map_err(|all| {
+    compile_entry(&app.join(&entry.source), Some((app, entry)))
+}
+
+// Admit and lower the same source tree, including every imported component.
+fn compile_entry(
+    path: &Path,
+    watch: Option<(&Path, &manifest::WatchEntry)>,
+) -> Result<Plan, Vec<CompileError>> {
+    let src = read_source(path)?;
+    let root = app_root(path)?;
+    let (file, sources) = sources::load(path, &src, &root)?;
+    let check = if watch.is_some() {
+        watch::check
+    } else {
+        terminal::check
+    };
+    check(&file).map_err(|all| {
         all.into_iter()
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    watch::check_component(&file, &path, entry).map_err(|e| vec![e])?;
-    compile_path_warned(
-        &path,
-        &src,
+    let (profile, app) = if let Some((app, entry)) = watch {
+        watch::check_component(&file, path, entry).map_err(|e| vec![e])?;
+        (Profile::Watch, Some(app))
+    } else {
+        (Profile::Terminal, None)
+    };
+    let manifest = reach::ManifestScope::resolve(path, &root, app)?;
+    let mut refused = sources::Refused::default();
+    let compiled = compile_loaded(
+        path,
+        &root,
+        &manifest,
+        &file,
+        &sources,
         false,
         true,
-        Profile::Watch,
+        profile,
         None,
         None,
-        None,
-        None,
-        Some(app),
-    )
-    .map(|(plan, _)| plan)
+        &mut refused,
+    );
+    refused.join(compiled).map(|(plan, _)| plan)
 }
 
 /// The buttons whose `aria-keyshortcuts` chord types a key the game's
