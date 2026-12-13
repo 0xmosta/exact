@@ -6828,6 +6828,14 @@
           "fitHeight": {
             "member": "fitHeight",
             "codec": "optionalNumber"
+          },
+          "fitsX": {
+            "member": "fitsX",
+            "codec": "adapterBool"
+          },
+          "fitsY": {
+            "member": "fitsY",
+            "codec": "adapterBool"
           }
         }
       },

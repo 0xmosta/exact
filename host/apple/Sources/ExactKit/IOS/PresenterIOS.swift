@@ -1395,6 +1395,7 @@ package final class Presenter {
         case .content:
             v.content = CGSize(width: op.w, height: op.h)
             v.contentOrigin = CGPoint(x: op.x, y: op.y)
+            v.contentFits = (op.fitsX, op.fitsY)
             v.fitContentHeight = op.fitHeight.map { CGFloat($0) }
             if applying { scrollFitOwed.insert(id) } else { v.fitScroll() }
             if v.props["navigationDetent"] != nil || v.props["navigationSizing"] == "fitted" { modals.contentChanged(v) }

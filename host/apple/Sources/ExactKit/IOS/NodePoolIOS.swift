@@ -782,6 +782,7 @@ extension NodeView {
         sv.delegate = delegate
         content = .zero
         contentOrigin = .zero
+        contentFits = (nil, nil)
         if let e = extras {
             e.beforeLayoutScroll = nil; e.hiddenScroll = nil; e.followedScroll = nil
             e.followsEndAfterInteraction = false; e.followingEndAnimated = false; e.authoredScrollUntil = 0

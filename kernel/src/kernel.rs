@@ -461,11 +461,11 @@ impl Kernel {
         !self.arena.scaled.is_empty()
     }
 
-    /// Whether any live node has a non-identity `scale`, `translate_z` or box `transform` list.
+    /// Whether any live node has a transform the kernel counts in scrollable overflow, as
+    /// `has_scroll_transform_descendant` asks of a subtree: a `translate`, `rotate`, `scale`,
+    /// `translate_z` or box `transform` list.
     pub fn has_overflow_transform(&self) -> bool {
-        !self.arena.scaled.is_empty()
-            || !self.arena.translated_z.is_empty()
-            || !self.arena.transform_lists.is_empty()
+        !self.arena.translated_or_rotated.is_empty() || !self.arena.scaled.is_empty()
     }
 
     /// Whether a descendant has a non-identity `scale`, `translate_z` or box `transform` list.

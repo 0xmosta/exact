@@ -101,7 +101,10 @@ fn align_content_end_slack_syncs_in_same_layout_batch_across_shrink_overflow_and
     let row1_frame = last_frame(&batch, row1_wrapper).expect("row 1 wrapper framed");
     assert_eq!(row1_frame[1], 300.0, "row 1 sits at bottom: {batch}");
     assert_eq!(row1_frame[3], 100.0);
-    assert_eq!(host.mirror[&list].content, Some((0.0, 0.0, 300.0, 400.0)));
+    assert_eq!(
+        host.mirror[&list].content.map(|c| c.0),
+        Some((0.0, 0.0, 300.0, 400.0))
+    );
     assert!(
         host.runner().collections()[0]
             .rows

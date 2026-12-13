@@ -94,6 +94,7 @@ final class NodeAside {
     var rotationAxis: [Double] = [0, 0, 0]
     var content = CGSize.zero
     var contentOrigin = CGPoint.zero
+    var contentFits: (x: Bool?, y: Bool?) = (nil, nil)
     package var fitContentHeight: CGFloat?
     var image: UIImage?
     var raster: (any ImageLease)?
@@ -425,6 +426,9 @@ extension NodeView {
     package var content: CGSize { get { aside?.content ?? .zero } set { if newValue != .zero || aside != nil { asideMade.content = newValue } } }
     /// Scrollable overflow origin before the node's own origin (`content` op `x`, `y`, <= 0).
     package var contentOrigin: CGPoint { get { aside?.contentOrigin ?? .zero } set { if newValue != .zero || aside != nil { asideMade.contentOrigin = newValue } } }
+    /// Whether the content fits each axis as the kernel judged it (`content` op `fitsX`, `fitsY`), nil where the op
+    /// carries no decision.
+    var contentFits: (x: Bool?, y: Bool?) { get { aside?.contentFits ?? (nil, nil) } set { if newValue != (nil, nil) || aside != nil { asideMade.contentFits = newValue } } }
     package var fitContentHeight: CGFloat? { get { aside?.fitContentHeight } set { if newValue != nil || aside != nil { asideMade.fitContentHeight = newValue } } }
     /// An image node's picture, once loaded (decoded off the main thread),
     /// the source it came from, and which load is current: a completion
@@ -896,8 +900,10 @@ extension NodeView {
     }
     /// Along one axis of `sv`: the content's length on the pixel grid from this box's place (`raw`), the box's length
     /// (`box`), how far content the layout flowed from the end lies before the start (`shift`, as `contentShift`), and
-    /// whether the content fits the box as layout placed it, where the kernel gives the axis no range (`scroll_max`,
-    /// `kernel/src/scroll_extent.rs`).
+    /// whether the content fits the box as layout placed it, within half a point, as the kernel's cross-axis check
+    /// counts an overflow of half a point or less as none (`cross_axis_x_eligible`). Content that fits an axis a person
+    /// does not scroll has no shift: it rests with its start edge where layout put it, as the kernel has it, whatever
+    /// pixel the grid draws its overflow on.
     package func contentFit(_ sv: UIScrollView, vertical: Bool) -> (raw: CGFloat, box: CGFloat, shift: CGFloat, fits: Bool) {
         let s = presenter?.gridScale ?? 1, o = contentGridOrigin, outset = scrollOutset
         let box = vertical ? max(0, sv.bounds.height - outset.top - outset.bottom) : max(0, sv.bounds.width - outset.left - outset.right)
@@ -908,7 +914,12 @@ extension NodeView {
         // extent is measured from the padding edge already (`scrollContentFrame`) and leaves out the end border.
         let port = (sv as? ScrollView)?.portInset ?? .zero, borders = zoomExtent != nil ? 0 : vertical ? port.top + port.bottom : port.left + port.right
         let raw = PixelGrid.length(vertical ? size.height : size.width, from: o, vertical: vertical, scale: s) - borders
-        return (raw, box, shift, (vertical ? size.height - laid.height : size.width - laid.width) <= 0.5 && shift == 0)
+        // The kernel's decision where the batch carries one: lengths rounded for the batch cannot tell overflow a hair
+        // past half a point from half a point. A content op without one, as a test writes it, is judged from its lengths:
+        // content that flows from the end by how far its origin lies before the start, which the batch carries as one value
+        let overflow = origin < 0 ? -origin : vertical ? size.height - laid.height : size.width - laid.width
+        let fits = (vertical ? contentFits.y : contentFits.x) ?? (overflow <= 0.5)
+        return (raw, box, fits && !(vertical ? sv.allowsVerticalScroll : sv.allowsHorizontalScroll) ? 0 : shift, fits)
     }
 }
 extension UIColor {
