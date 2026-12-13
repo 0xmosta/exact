@@ -1001,10 +1001,21 @@ const ownGeneratedModule = id => typeof id === 'string' && isAbsolute(id) && gen
 // Both bundles lower `async` so an answer's context survives its awaits (`asyncContext`, LLP 1133.002 D14). Rolldown supplies
 // every helper the lowering emits. A native module's web implementation is the page's, as an app's own page module is.
 const implementationRoots = [...webImplementations(appDir, moduleFlag.extensions).values()].map(at => dirname(realpathSync.native(at)));
+const scopedId = id => ts && isAbsolute(id) && /\.[cm]?[jt]sx?$/.test(id) && !ownGeneratedModule(id)
+  && !implementationRoots.some(root => inside(id, root) || inside(realpathSync.native(id), root));
+// Two hooks, so that Rolldown chains their maps for a size report (`--sizes`): the lowering, then the scoping below,
+// whose injected imports move every line after them.
+const loweredModule = (code, id) => {
+  if (!scopedId(id)) return null;
+  // The stage's normalized configuration, never one found beside the file: a
+  // mount's own `tsconfig.json` may extend a file outside the mount.
+  const transformed = transformSync(id, code, { tsconfig: resolve(tsStage, '__exact_tsconfig.json'), sourcemap: sizes,
+    ...lowered, helpers: { mode: 'Runtime' } });
+  if (transformed.errors.length) throw new Error(transformed.errors.map(e => e.message).join('\n'));
+  return sizes ? { code: transformed.code, map: transformed.map } : transformed.code;
+};
 const scopedModule = (code, id) => {
-  if (!ts || !isAbsolute(id) || !/\.[cm]?[jt]sx?$/.test(id)) return null;
-  if (ownGeneratedModule(id)) return null;
-  if (implementationRoots.some(root => inside(id, root) || inside(realpathSync.native(id), root))) return null;
+  if (!scopedId(id)) return null;
   // And ts-fetch.js's bindings: the clock and Math.random refused by name (LLP 1027.000 D3), an answer's own timers
   // (D1) with every other timer refused, the scheduler's yield (LLP 1141.001 D10), the browser's own I/O refused,
   // as the wasm target's realm refuses it, and code from a string, which throws as on Hermes (`eval`, which no
@@ -1015,25 +1026,20 @@ const scopedModule = (code, id) => {
   // The DOM, unshimmed Node globals, and absent I/O constructors match Hermes (LLP 1195.000 D1.3, D1.4).
   const absent = ['window', 'self', 'frames', 'parent', 'top', 'opener', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage',
     'indexedDB', 'HTMLElement', 'Element', 'getComputedStyle', 'customElements', 'alert', 'Buffer', 'global', 'XMLHttpRequest', 'WebSocket', 'EventSource'];
-  // The stage's normalized configuration, never one found beside the file: a
-  // mount's own `tsconfig.json` may extend a file outside the mount.
-  const transformed = transformSync(id, code, { tsconfig: resolve(tsStage, '__exact_tsconfig.json'),
-    ...lowered, helpers: { mode: 'Runtime' } });
-  if (transformed.errors.length) throw new Error(transformed.errors.map(e => e.message).join('\n'));
   // Choose the alias after JSX lowering, which turns tags and pragma references into identifiers.
   const names = new Set();
-  new Visitor({ Identifier: node => names.add(node.name) }).visit(parseSync(id, transformed.code).program);
+  new Visitor({ Identifier: node => names.add(node.name) }).visit(parseSync(id, code).program);
   let evalName = '__exact_eval';
   for (let suffix = 1; names.has(evalName); suffix++) evalName = `__exact_eval${suffix}`;
   // `define` makes a free `eval` (`eval(…)`, `(0, eval)(…)`) this fresh name, which inject imports as ts-fetch.js's
   // stand-in: an import, so a parameter or local named `globalThis` cannot stand between. Rolldown's type comment says
   // define runs after inject; in one transform as here (rolldown 1.2.9), inject still imports the name define wrote.
   // Pinned by host/web-js/build.test.mjs "a page rendered at build runs no code from a string…".
-  const result = transformSync(id, transformed.code, { tsconfig: false, define: { eval: evalName, 'import.meta.exactPageAdmits': 'undefined' }, inject: { ...Object.fromEntries(bound.map(name => [name, [resolve(gen, name === 'fetch' && fetchRefused ? 'ts-fetch-refused.js' : 'ts-fetch.js'), name]])),
+  const result = transformSync(id, code, { tsconfig: false, sourcemap: sizes, define: { eval: evalName, 'import.meta.exactPageAdmits': 'undefined' }, inject: { ...Object.fromEntries(bound.map(name => [name, [resolve(gen, name === 'fetch' && fetchRefused ? 'ts-fetch-refused.js' : 'ts-fetch.js'), name]])),
     ...Object.fromEntries(absent.map(name => [name, [resolve(gen, 'ts-fetch.js'), 'absent']])),
     [evalName]: [resolve(gen, 'ts-fetch.js'), 'eval'], globalThis: [resolve(gen, 'ts-fetch.js'), 'appGlobal'] } });
   if (result.errors.length) throw new Error(result.errors.map(e => e.message).join('\n'));
-  return result.code;
+  return sizes ? { code: result.code, map: result.map } : result.code;
 };
 // Both bundles take app.ts and its packages from the checked capture alone.
 const replay = ts ? (await import(resolve(root, 'js/bake/src/typescript.mjs'))).replayCaptured(tsStage,
@@ -1056,7 +1062,8 @@ const scopedPlugins = () => [vgen.plugin(), ...(replay ? [replay.rolldown] : [])
   // would drop each one a bundle imports only to run (ts-link.js). A hook's `true` has Rolldown read the module's own
   // statements whatever a package says; `treeshake.moduleSideEffects` would also hold one imported and unused (faults.js).
   { name: 'exact-own-effects', transform: { filter: { id: ownGenIdRe }, handler: (_code, id) => ownGeneratedModule(id) ? { moduleSideEffects: true } : null } },
-  ...(ts ? [{ name: 'source-grants', transform: { filter: { id: /\.[cm]?[jt]sx?$/ }, handler: scopedModule } }, asyncContext()] : [])];
+  ...(ts ? [{ name: 'source-lowering', transform: { filter: { id: /\.[cm]?[jt]sx?$/ }, handler: loweredModule } },
+    { name: 'source-grants', transform: { filter: { id: /\.[cm]?[jt]sx?$/ }, handler: scopedModule } }, asyncContext()] : [])];
 const onLog = (level, log) => {
   if (level === 'warn' && log.code === 'IMPORT_IS_UNDEFINED' && optionalHookWarning(log.id, log.message)) return;
   console.error(log.message);
@@ -1230,7 +1237,8 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
     ...(sizes ? { sourcemap: 'hidden', sourcemapExcludeSources: true, plugins: [{ name: 'exact-launch-sizes', generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk') {
         if (chunk.isEntry) sizeReport = entrySizeReport(chunk, out);
-        delete bundle[chunk.sourcemapFileName];
+        // EXACT_KEEP_SIZES_MAP keeps it beside the page, for a coverage join (positions to source lines).
+        if (!process.env.EXACT_KEEP_SIZES_MAP) delete bundle[chunk.sourcemapFileName];
       }
     } }] } : {}), comments: false, entryFileNames: 'app-[hash].js', chunkFileNames: '[name]-[hash].js',
     // The seam's chunk and split runtime chunk too (LLP 1047.003 D6, LLP 1213 D1): a page loads them at once.
