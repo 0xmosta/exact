@@ -519,6 +519,7 @@ impl<D: DataSource + Default> App<'_, D> {
         };
         if let Some(session) = self.session.as_mut() {
             session.presenter.set_lifter(None);
+            warn(view.input.cancel_touches(&mut session.presenter).err());
         }
         view.drops = None;
         drop(view);
@@ -761,6 +762,9 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             wait = Some(0.);
         }
         if let Some(view) = self.view.as_mut() {
+            if let Some(delay) = view.input.touch_wait(&mut session.presenter, &view.window) {
+                wait = Some(wait.unwrap_or(delay).min(delay));
+            }
             view.input.update_ime(&mut session.presenter, &view.window);
             let caret = session.caret.update(
                 &mut session.presenter,
