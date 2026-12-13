@@ -318,7 +318,7 @@ struct Cx<'a> {
     /// each step its own, so a name one step draws never spells another's.
     tags: (char, char),
     /// The actions on the way to this call, the caller first.
-    path: Vec<String>,
+    path: Way,
     fresh: u32,
     /// The statements the action being expanded holds so far.
     size: usize,
@@ -355,7 +355,7 @@ impl<'a> Cx<'a> {
             component,
             records,
             tags,
-            path: Vec::new(),
+            path: Way::default(),
             fresh: 0,
             size: 0,
             over: false,
@@ -368,6 +368,10 @@ impl<'a> Cx<'a> {
         }
     }
 
+    fn calls_local(&self, name: &str) -> bool {
+        self.component.is_some() && !HOST_COMMANDS.contains(&name) && self.named.contains_key(name)
+    }
+
     /// The action `name` calls, as expansion and a refusal both read it.
     fn callee(&self, name: &str) -> Option<&'a Action> {
         self.named.get(name).copied()
@@ -377,10 +381,12 @@ impl<'a> Cx<'a> {
     fn action(&mut self, root: usize) -> Vec<Stmt> {
         let action = &self.actions[root];
         self.root = root;
-        self.path = vec![action.name.clone()];
+        self.path.step_on(&action.name);
         self.size = size(&action.body);
         self.over = false;
-        self.block(&action.body)
+        let body = self.block(&action.body);
+        self.path.step_off();
+        body
     }
 
     fn refuse(&mut self, id: &'static str, message: String, span: Span) {
@@ -455,9 +461,7 @@ impl<'a> Cx<'a> {
                 none: self.block(none),
                 span: *span,
             },
-            Stmt::Command { name, args, span }
-                if self.component.is_some_and(|c| calls_own(c, name)) =>
-            {
+            Stmt::Command { name, args, span } if self.calls_local(name) => {
                 self.call(name, args.clone(), args.len(), None, *span)
             }
             Stmt::Call {
@@ -483,9 +487,9 @@ impl<'a> Cx<'a> {
                 binding,
                 span,
             } if self.component.is_none() => {
-                self.path.push(action.clone());
+                self.path.step_on(action);
                 let body = self.block(body);
-                self.path.pop();
+                self.path.step_off();
                 Stmt::Call {
                     action: action.clone(),
                     args: args.clone(),
@@ -560,8 +564,8 @@ impl<'a> Cx<'a> {
         if self.over {
             return Vec::new();
         }
-        if self.path.iter().any(|p| p == target) {
-            let mut way: Vec<&str> = self.path.iter().map(|p| shown(p)).collect();
+        if self.path.on_way(target) {
+            let mut way: Vec<&str> = self.path.names.iter().map(|p| shown(p)).collect();
             way.push(shown(target));
             let message = format!(
                 "calling `{}` comes back to an action already on the way: {}; an action never calls itself, directly or through others",
@@ -598,9 +602,9 @@ impl<'a> Cx<'a> {
             self.tags.1,
             &mut self.fresh,
         );
-        self.path.push(target.to_string());
+        self.path.step_on(target);
         let inner = self.block(&own);
-        self.path.pop();
+        self.path.step_off();
         let mut body: Vec<Stmt> = callee
             .params
             .iter()
@@ -632,8 +636,9 @@ struct Measured {
     calls: Vec<(String, u128, Span)>,
 }
 
-/// The actions on the way to a call, as expansion's [`Cx::path`] holds
-/// them, with a count of each for a lookup that does not walk them all.
+/// Expansion and size diagnostics need the ordered path for errors and
+/// a count for cycle checks, including when a lifted call repeats a name.
+#[derive(Default)]
 struct Way {
     names: Vec<String>,
     count: BTreeMap<String, usize>,
@@ -641,17 +646,18 @@ struct Way {
 
 impl Way {
     fn from_root(root: &str) -> Self {
-        let mut way = Way {
-            names: Vec::new(),
-            count: BTreeMap::new(),
-        };
+        let mut way = Way::default();
         way.step_on(root);
         way
     }
 
     fn step_on(&mut self, name: &str) {
         self.names.push(name.to_string());
-        *self.count.entry(name.to_string()).or_default() += 1;
+        if let Some(n) = self.count.get_mut(name) {
+            *n += 1;
+        } else {
+            self.count.insert(name.to_string(), 1);
+        }
     }
 
     fn step_off(&mut self) {
@@ -882,12 +888,7 @@ impl<'a> Cx<'a> {
                     }
                     continue;
                 }
-                // [`calls_own`], by the index.
-                Stmt::Command { name, args, span }
-                    if self.component.is_some()
-                        && !HOST_COMMANDS.contains(&name.as_str())
-                        && self.callee(name).is_some() =>
-                {
+                Stmt::Command { name, args, span } if self.calls_local(name) => {
                     (name.as_str(), args.len(), *span)
                 }
                 Stmt::Call {
