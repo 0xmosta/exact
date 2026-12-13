@@ -308,6 +308,8 @@ const WIDE_WIDTH = 840, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
 };
 // Base wide navigation on the space within each horizontal segment
 let visits = new Map(), hasTripleSplit = false;
+// History restores fragments, but route identity and Back links compare only the path and query.
+const visitURLs = op => new Map((op?.visits ?? []).map(([id, location]) => [String(id), location.split("#", 1)[0]]));
 const afterProject = new Set();
 const activationRequired = new WeakSet(), activated = new WeakSet();
 // @ref LLP 1123 D7 — a popover route is a presentation, the web's sheet until it presents popovers of its own
@@ -1239,7 +1241,7 @@ export const navigation = {
     pressedLink = heldLink = null;
     reportedLinkPop = false;
     duplicateIds = new WeakMap();
-    visits = new Map((op?.visits ?? []).map(([id, url]) => [String(id), url]));
+    visits = visitURLs(op);
     if (op && carries(op)) {
       return;
     }
@@ -1254,7 +1256,7 @@ export const navigation = {
       reportedLinkPop = true;
       log(`navigation: link ${JSON.stringify(link.url)} popped the stack to a retained visit`);
     }
-    [op.held, visits] = [visits, new Map((op.visits ?? []).map(([id, url]) => [String(id), url]))]; // `held`: those before it
+    [op.held, visits] = [visits, visitURLs(op)]; // `held`: those before it
     if (SPLITS) applySplitRow(op);
     last = op;
     applied(op);
