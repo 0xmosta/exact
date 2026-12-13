@@ -1179,9 +1179,10 @@ export function refreshWorkspaceBindings(workspace, target, profile, env) {
   delete env.EXACT_RUST_BINDINGS;
   const listed = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], { cwd: workspace, env, encoding: 'utf8', maxBuffer: 256 << 20 });
   if (listed.status !== 0) return; // the build names what Cargo refused
-  const { packages, build_directory } = JSON.parse(listed.stdout);
-  refreshCargoRustBindings(env.CARGO_TARGET_DIR, target, profile, packages, env, build_directory);
+  const metadata = JSON.parse(listed.stdout);
+  refreshCargoRustBindings(env.CARGO_TARGET_DIR, target, profile, metadata.packages, env, metadata.build_directory);
   env.EXACT_RUST_BINDINGS = '1';
+  return metadata;
 }
 
 /** `fresh`, for a compiler binary: also stale after an edit to the lockfile
