@@ -874,6 +874,37 @@ fn gated_device_fact_is_lifted_per_instance_and_hoisted_refreshes_rewrite() {
 }
 
 #[test]
+fn repeated_children_bind_resolved_derives_to_their_own_props() {
+    let file = crate::parse(
+        r#"component App
+  view
+    column
+      Child(label="one")
+      Child(label="two")
+component Child
+  props
+    label: string
+  derive title = copy
+  derive copy = label
+  view
+    text title
+"#,
+    )
+    .unwrap();
+    let expanded = super::expand(&file).unwrap();
+    let titles: Vec<_> = expanded
+        .thunks
+        .iter()
+        .filter(|t| t.cached)
+        .map(|t| match &t.expr {
+            Expr::Str(value, _) => value.as_str(),
+            expr => panic!("unresolved title {expr:?}"),
+        })
+        .collect();
+    assert_eq!(titles, ["one", "one", "two", "two"]);
+}
+
+#[test]
 fn child_task_gate_and_key_resolve_derives_read_nowhere_else() {
     let parsed = crate::parse(
         "component App\n  view\n    Child(open=true)\ncomponent Child\n  props\n    open: bool\n  state ticks = 0\n  derive under = ticks < 3\n  derive armed = open and under\n  derive tag = `${ticks}`\n  action tick\n    ticks = ticks + 1\n  task pulse when armed key=tag\n    after(1, tick)\n  view\n    text `${ticks}`\n",

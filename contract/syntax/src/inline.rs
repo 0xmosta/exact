@@ -525,6 +525,7 @@ fn expand_with_sites(
     });
     let mut ctx = Ctx {
         file,
+        child_derives: BTreeMap::new(),
         clock_readers: use_node::clock_readers(file),
         records: &records,
         discarded_slots: &discarded_slots,
@@ -684,9 +685,12 @@ fn expand_with_sites(
     (expanded, errors)
 }
 
+type ChildDerives<'a> = Result<Vec<(&'a Binding, Expr)>, SyntaxError>;
+
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
     file: &'a File,
+    child_derives: BTreeMap<&'a str, ChildDerives<'a>>,
     clock_readers: BTreeSet<use_node::Reader<'a>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,

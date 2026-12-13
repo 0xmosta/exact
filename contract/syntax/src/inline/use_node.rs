@@ -397,17 +397,30 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             (target, held, binding.map_or(value.span(), |a| a.span)),
         );
     }
-    // Resolve derives in the child's own scope before substituting
-    // parent expressions for props. That distinction is what
-    // keeps a parent `a` passed through a prop from being mistaken
-    // for the child's derive `a`.
-    // A resolved derive reads no other derive by name, so every
-    // one is substituted against the same props, states and actions.
+    // Resolve in the child's scope once. Each use substitutes its own
+    // props afterwards, so a parent name cannot bind a child derive.
     let records = ctx.records;
-    let derives = resolved_derives(c).unwrap_or_else(|e| {
-        ctx.errors.push(e);
-        c.derives.iter().map(|d| (d, absent(d.span))).collect()
-    });
+    let refused;
+    let derives: &[_] = if c.derives.is_empty() {
+        &[]
+    } else {
+        match ctx
+            .child_derives
+            .entry(&c.name)
+            .or_insert_with(|| resolved_derives(c))
+        {
+            Ok(list) => list,
+            Err(e) => {
+                ctx.errors.push(e.clone());
+                refused = c
+                    .derives
+                    .iter()
+                    .map(|d| (d, absent(d.span)))
+                    .collect::<Vec<_>>();
+                &refused
+            }
+        }
+    };
     // Lift action bodies first so each action captures only the props and
     // curried action args it (or a callee) reads.
     let (component_names, action_resolved) = {
