@@ -75,6 +75,8 @@ test('template icons are in their own ink in ordinary colours, and in their cont
           ${icon('sidebar-selected')}
         button appearance="auto" buttonStyle="plain" role="tab" aria-controls="panel" aria-selected=false aria-label="Sidebar tab"
           ${icon('sidebar-unselected')}
+        button appearance="auto" buttonStyle="plain" role="tab" aria-controls="panel" aria-selected=true disabled=true aria-label="Disabled sidebar tab"
+          ${icon('sidebar-disabled')}
       button appearance="auto" buttonStyle="filled"
         ${icon('labelled')}
         text "Labelled" color="light-dark(#ffffff, #000000)"
@@ -118,6 +120,7 @@ ${presses.map(([id, property]) => `      link href="/unvisited"
           <div role="tablist" data-exact-sidebar-tabs>
             <${tab(true, true)}>${svg('sidebar-selected')}</button>
             <${tab(false, true)}>${svg('sidebar-unselected')}</button>
+            <${tab(true, true)} disabled>${svg('sidebar-disabled')}</button>
           </div>
           <button type="button" data-native data-button-style="filled">${svg('labelled')}</button>
           ${linkCases.map(id => `<a data-view href="/unvisited">${svg(id)}</a>`).join('\n')}
@@ -164,7 +167,7 @@ ${presses.map(([id, property]) => `      link href="/unvisited"
     } });
     browser = await suiteBrowser('chromium');
     const cases = ['plain', 'unvisited', 'visited', 'disabled', 'selected', 'disabled-selected', 'authored', 'full-colour',
-      'accent', 'tinted', 'full-raster', 'sidebar-selected', 'sidebar-unselected', 'labelled', ...linkCases];
+      'accent', 'tinted', 'full-raster', 'sidebar-selected', 'sidebar-unselected', 'sidebar-disabled', 'labelled', ...linkCases];
     const mismatches = [];
     // The served page is sampled in forced colours (capture.test.mjs holds what such a page draws in ordinary ones).
     for (const renderer of ['js', 'wasm', 'served']) for (const colorScheme of ['light', 'dark']) {
