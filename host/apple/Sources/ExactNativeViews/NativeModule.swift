@@ -818,7 +818,8 @@ final class NativeViews: NativeModuleHosting {
     func recycleFar(hide: CGFloat, release: CGFloat, _ distance: (NodeView) -> CGFloat?) -> [NodeView] {
         var gone: [NodeView] = []
         for entry in Array(entries.values) {
-            guard let view = entry.view, let owner = entry.owner, let d = distance(owner) else { continue }
+            // A covered route can leave the window without scrolling. Its return need not move a row.
+            guard let view = entry.view, let owner = entry.owner, owner.window != nil, let d = distance(owner) else { continue }
             let away = d > hide
             if view.isHidden != away { view.isHidden = away; hidden += away ? 1 : 0 }
             guard d > release, entry.state == "ready", entry.handle != nil else { continue }
