@@ -20,6 +20,7 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::{Related, SyntaxError};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -526,7 +527,7 @@ fn expand_with_sites(
     let mut ctx = Ctx {
         file,
         child_derives: BTreeMap::new(),
-        clock_readers: use_node::clock_readers(file),
+        clock_readers: OnceCell::new(),
         records: &records,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
@@ -691,7 +692,7 @@ type ChildDerives<'a> = Result<Vec<(&'a Binding, Expr)>, SyntaxError>;
 struct Ctx<'a> {
     file: &'a File,
     child_derives: BTreeMap<&'a str, ChildDerives<'a>>,
-    clock_readers: BTreeSet<use_node::Reader<'a>>,
+    clock_readers: OnceCell<BTreeSet<use_node::Reader<'a>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
     /// Slot components whose views cannot reach their supplied fill.
