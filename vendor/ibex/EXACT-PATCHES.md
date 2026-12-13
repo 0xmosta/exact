@@ -492,7 +492,8 @@ with no trailing modifier. `local-network` admits a host the URL writes as an
 RFC 1918, link-local or unique-local address (an IPv4-mapped IPv6 address by
 its IPv4), a link-local IPv6 address, or a `.local` name; never a name that
 merely resolves to one, and never the cloud metadata service, 169.254.169.254
-(its IPv4-mapped spelling included) or `fd00:ec2::254`. `loopback` admits
+(its IPv4-mapped spelling included) or `fd00:ec2::254`. Scheme-wide fetch grants
+exclude the same literals. `loopback` admits
 `http:`/`https:` or `ws:`/`wss:` at any port on `is_loopback`: `127.0.0.0/8`,
 `[::1]`, IPv4-mapped IPv6 carrying `127.0.0.0/8`, or exact `localhost`
 (case-insensitive, at most one trailing dot). exact2's `grants` crate holds the
