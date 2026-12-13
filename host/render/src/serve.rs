@@ -36,6 +36,10 @@ use std::time::{Duration, Instant};
 mod faults;
 #[path = "serve_files.rs"]
 mod files;
+#[path = "serve_handler.rs"]
+mod handler;
+pub use handler::{Handled, Handler};
+
 #[path = "serve_kept.rs"]
 mod kept;
 use kept::{refresh, render_kept, stale, Render};
@@ -212,12 +216,30 @@ impl Server {
         grants: &str,
         rendered: &str,
     ) -> std::io::Result<Server> {
+        let listener = TcpListener::bind(("127.0.0.1", serve.port))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let shared = Shared::build(serve, plan, grants, rendered, stop.clone())?;
+        Ok(Server {
+            listener,
+            stop,
+            shared,
+        })
+    }
+}
+
+impl Shared {
+    fn build(
+        serve: Serve,
+        plan: Plan,
+        grants: &str,
+        rendered: &str,
+        stop: Arc<AtomicBool>,
+    ) -> std::io::Result<Shared> {
         let shell = ["shell.html", "index.html"]
             .iter()
             .find_map(|name| std::fs::read_to_string(serve.dist.join(name)).ok())
             .ok_or_else(|| std::io::Error::other("the dist has no shell"))?;
         let delivery = crate::delivery::beside(&serve.dist.join("app.plan"))?;
-        let listener = TcpListener::bind(("127.0.0.1", serve.port))?;
         let csp = csp::headers(grants, &serve.dist, &shell, serve.origin.as_deref())
             .map_err(std::io::Error::other)?;
         let permissions = exact_runner::device::permissions_policy(grants);
@@ -277,37 +299,34 @@ impl Server {
             .map(|to| format!("/{to}"))
             .collect();
         let auth_callback = crate::files::auth_callback(&serve.dist);
-        let stop = Arc::new(AtomicBool::new(false));
-        Ok(Server {
-            listener,
-            stop: stop.clone(),
-            shared: Shared {
-                stop,
-                serve,
-                plan: plan.into(),
-                delivery,
-                shell,
-                csp,
-                page_headers,
-                reads,
-                pages: Mutex::new(VecDeque::new()),
-                refreshing: Mutex::default(),
-                http_cache: exact_executor::SharedHttpCache::new(),
-                checkpoints: Checkpoints::default(),
-                best: Arc::default(),
-                variants,
-                generations,
-                hints,
-                content,
-                auth_callback,
-                js,
-                tables,
-                composed,
-                early,
-            },
+        Ok(Shared {
+            stop,
+            serve,
+            plan: plan.into(),
+            delivery,
+            shell,
+            csp,
+            page_headers,
+            reads,
+            pages: Mutex::new(VecDeque::new()),
+            refreshing: Mutex::default(),
+            http_cache: exact_executor::SharedHttpCache::new(),
+            checkpoints: Checkpoints::default(),
+            best: Arc::default(),
+            variants,
+            generations,
+            hints,
+            content,
+            auth_callback,
+            js,
+            tables,
+            composed,
+            early,
         })
     }
+}
 
+impl Server {
     /// Where it listens.
     pub fn addr(&self) -> SocketAddr {
         self.listener.local_addr().expect("a bound listener")
@@ -805,7 +824,20 @@ fn read_request(stream: &mut TcpStream, within: Duration) -> Result<Request, ()>
     {
         return Err(());
     }
-    let faults = faults.map(|(_, value)| value.trim().to_string());
+    Ok(parse_request(method, target, version, pipelined, &headers))
+}
+
+fn parse_request(
+    method: &str,
+    target: &str,
+    version: &str,
+    pipelined: bool,
+    headers: &[(&str, &str)],
+) -> Request {
+    let faults = headers
+        .iter()
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("x-exact-faults"))
+        .map(|(_, value)| value.trim().to_string());
     let if_none_match = headers
         .iter()
         .find(|(name, _)| name.trim().eq_ignore_ascii_case("if-none-match"))
@@ -849,10 +881,10 @@ fn read_request(stream: &mut TcpStream, within: Duration) -> Result<Request, ()>
                 .any(|part| part.trim().eq_ignore_ascii_case("close"))
     });
     let keep = version == "HTTP/1.1" && !close && !pipelined && matches!(method, "GET" | "HEAD");
-    Ok(Request {
+    Request {
         faults,
         keep,
-        hints: crate::viewport::Hints::parse(&headers),
+        hints: crate::viewport::Hints::parse(headers),
         method: method.to_string(),
         target: target.to_string(),
         if_none_match,
@@ -862,7 +894,7 @@ fn read_request(stream: &mut TcpStream, within: Duration) -> Result<Request, ()>
         cdn,
         dictionary,
         navigate: navigate && version == "HTTP/1.1",
-    })
+    }
 }
 
 fn respond<D: DataSource + 'static>(
