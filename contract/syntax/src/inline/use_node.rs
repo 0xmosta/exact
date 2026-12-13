@@ -2,6 +2,7 @@
 
 use super::*;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 
 /// The component's names that a read takes as a value: its states, derives,
 /// resources, mutations, and props and injects that are not actions.
@@ -44,9 +45,9 @@ fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span)
 }
 
 /// A component use, ready to inline: what [`prepare_use`] made of it.
-struct Prepared {
+struct Prepared<'a> {
     /// The callee's view, renamed apart for this use.
-    view: Vec<Node>,
+    view: Cow<'a, [Node]>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
     value_only: BTreeSet<String>,
@@ -96,7 +97,11 @@ pub(super) fn inline_use(
 /// Check a use, lift the callee's declarations into the root, and rename
 /// its view apart: `None` when the use is refused.
 #[inline(never)]
-fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Option<Prepared> {
+fn prepare_use<'a>(
+    node: &Node,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'a>,
+) -> Option<Prepared<'a>> {
     let Node::Use {
         name,
         args,
@@ -127,8 +132,8 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     }
     // Renaming walks the child's authored tree while the caller's inline
     // frames remain live. Refuse an over-deep expansion before that walk.
-    if let Some(depth) = exceeded_site_depth(&c.view, ctx.file, ctx.discarded_slots, ctx.site_depth)
-    {
+    let (depth, rename) = inspect_view(&c.view, ctx.file, ctx.discarded_slots, ctx.site_depth);
+    if depth > crate::MAX_SITE_DEPTH {
         ctx.refuse(
             "syntax-inline-depth",
             format!(
@@ -746,18 +751,25 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             path: ctx.path.clone(),
         })
     });
-    // Rename only the view: declarations were lifted above.
-    let mut renamed = rename_nodes(
-        &c.view,
-        &BTreeMap::new(),
-        n,
-        ctx.discarded_slots,
-        &mut ctx.source_keys,
-    );
-    share_instance_props(c, &mut renamed, &shared_props, ctx);
+    // Inlining reads the authored tree directly unless it must rename a binder,
+    // drop a slot fill or rewrite a repeated prop.
+    let mut view = if rename {
+        Cow::Owned(rename_nodes(
+            &c.view,
+            &BTreeMap::new(),
+            n,
+            ctx.discarded_slots,
+            &mut ctx.source_keys,
+        ))
+    } else {
+        Cow::Borrowed(c.view.as_slice())
+    };
+    if !shared_props.is_empty() {
+        share_instance_props(c, view.to_mut(), &shared_props, ctx);
+    }
     let provides = substitute_providers(name, false, &c.provides, &mut child);
     Some(Prepared {
-        view: renamed,
+        view,
         subst: child_subst,
         value_only: value_names,
         fill,
@@ -775,9 +787,6 @@ fn share_instance_props(
     shared: &BTreeSet<String>,
     ctx: &Ctx<'_>,
 ) {
-    if shared.is_empty() {
-        return;
-    }
     let actions = c
         .actions
         .iter()
@@ -959,13 +968,14 @@ fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
     .any(|(node, _)| matches!(node, Node::Children { .. }))
 }
 
-fn exceeded_site_depth(
+fn inspect_view(
     nodes: &[Node],
     file: &crate::File,
     discarded_slots: &BTreeSet<String>,
     parent_depth: usize,
-) -> Option<usize> {
+) -> (usize, bool) {
     let mut max_depth = parent_depth;
+    let mut rename = false;
     let mut pending: Vec<_> = nodes.iter().map(|node| (node, parent_depth)).collect();
     while let Some((node, parent_depth)) = pending.pop() {
         let depth =
@@ -983,14 +993,17 @@ fn exceeded_site_depth(
                 pending.extend(then.iter().chain(otherwise).map(|child| (child, depth)));
             }
             Node::Each { body, .. } => {
+                rename = true;
                 pending.extend(body.iter().map(|child| (child, depth)));
             }
             Node::Match { some, none, .. } => {
+                rename = true;
                 pending.extend(some.1.iter().chain(none).map(|child| (child, depth)));
             }
             // A discarded slot fill is neither renamed nor emitted. Count a
             // fill only when the callee renders it, including forwarded slots.
             Node::Use { name, children, .. } => {
+                rename |= !children.is_empty() && discarded_slots.contains(name);
                 if let Some(component) = file.components.iter().find(|c| &c.name == name) {
                     if component.slot && !discarded_slots.contains(name) {
                         pending.extend(children.iter().map(|child| (child, depth)));
@@ -1000,7 +1013,7 @@ fn exceeded_site_depth(
             Node::Children { .. } => {}
         }
     }
-    (max_depth > crate::MAX_SITE_DEPTH).then_some(max_depth)
+    (max_depth, rename)
 }
 
 /// Indices of `captures` read anywhere in `stmts` (expanded same-component
