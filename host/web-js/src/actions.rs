@@ -1,7 +1,7 @@
 //! Action registrations share compiled bodies and argument checks across component uses.
 use super::{code, templates::Templates, type_code_numeric, Em, Scope};
-use exact_kernel::NodeType;
-use exact_plan::{EventKind, NodesRow};
+use exact_kernel::{NodeType, PropId};
+use exact_plan::{BindingKind, EventKind, NodesRow};
 use std::fmt::Write as _;
 
 impl Em<'_> {
@@ -363,7 +363,16 @@ impl Em<'_> {
                 continue;
             }
             // The event family's binder (rt.js), imported only where a plan binds it.
-            let bind = crate::events::binder_for(plan, h).map(|b| format!(",{}", self.uses.rt(b)));
+            let bind = if h.event == EventKind::Input
+                && row.bindings.iter().any(|b| {
+                    let b = plan.binding(b);
+                    b.kind == BindingKind::Prop && b.id == PropId::EmojiPicker as u16
+                }) {
+                Some("onEmojiInput")
+            } else {
+                crate::events::binder_for(plan, h)
+            }
+            .map(|b| format!(",{}", self.uses.rt(b)));
             let handler = if filtered.contains(&h.event) && plan.action(h.action).writes.len != 0 {
                 format!("{}({e},{handler}{control})", self.uses.rt("filterInput"))
             } else {
