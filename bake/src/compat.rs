@@ -877,16 +877,8 @@ fn compatibility_with_trust_host(
         inputs["variant"] = variant.clone();
     }
     if matches!(platform, "macos" | "ios") {
-        // Absent `shareTarget` keeps origin/main's meaning on every target (none on Apple,
-        // default registration on Android): `hosts` changes compatibility only when it excludes
-        // `ios`/`macos` (dropping `shareTarget`) or `android` (recording `shareTarget: false`),
-        // and leaves `tvos`/`watchos` on their base encoding (LLP 1133.024 D1).
-        let effective = if matches!(module_platform, "ios" | "macos") {
-            share_target
-        } else {
-            raw_share_target
-        };
-        if let Some(target) = effective {
+        // tvOS and watchOS bake as iOS but package no share extension (LLP 1133.024 D4).
+        if let Some(target) = share_target {
             inputs["shareTarget"] = Value::Bool(true);
             if target.get("claim").and_then(Value::as_str) == Some("acknowledged") {
                 inputs["shareTargetClaim"] = Value::String("acknowledged".into());
