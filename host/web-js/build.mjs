@@ -593,7 +593,11 @@ const compiled = rewriteCssAssets(readFileSync(resolve(gen, 'app.css'), 'utf8'),
 // once the page has loaded is a new face to Chromium, which asks for its file again and decides `font-display:
 // optional` again: text in the font falls back for the page view where a host revalidates the file or sends it
 // uncached, and text in the fallback, its file late, turns to the font where the file is cached (expo/exact#3490).
-const faces = /^(?:@font-face\{(?:[^}"]|"(?:[^"\\]|\\.)*")*\})*/.exec(compiled)[0], css = compiled.slice(faces.length);
+const declaredFaces = /^(?:@font-face\{(?:[^}"]|"(?:[^"\\]|\\.)*")*\})*/.exec(compiled)[0], css = compiled.slice(declaredFaces.length);
+// app.json host.web.fontDisplay: the faces' `font-display` in place of `optional`, whose block period ends before a
+// font on a slow first visit arrives, so that page view never shows it (CSS Fonts 4 §2.4).
+const fontDisplay = manifest.host?.web?.fontDisplay;
+const faces = fontDisplay ? declaredFaces.replaceAll('font-display:optional}', `font-display:${fontDisplay}}`) : declaredFaces;
 if (css.includes('@font-face{') && analyze(css).some(([, rule]) => rule.startsWith('@font-face{'))) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
 // The build's own files named by their content (LLP 1153.004, content-names.mjs). The launch services first: main.js,
 // below, names them, and a copied file never does (checked where the copies are named). The sheet's name is known
