@@ -169,6 +169,13 @@ the same app back. The next step runs after its foreground notification.
 This exercises UIKit's scene callbacks on the system clock. A drive on the
 virtual clock retains its virtual time.
 
+On the Android APK, `background 1000` presses Home, waits one second from
+the activity's stop and brings the same task forward. The next step runs
+after the original app resumes. `rotate landscapeLeft` sets Android's user
+rotation and waits for the app to report the turn. When the drive ends it
+restores the old angle and auto-rotate setting. A headless drive has no
+activity or display to change.
+
 ## Structure and isolation
 
 - **Spread independent cases across the CPU cores.** When a test checks many

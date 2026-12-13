@@ -1467,7 +1467,11 @@ portrait, the step fails and names the observed device and scene orientations.
 The driver logs up to two reissues after a fold. On the iOS 27.1 Duo, one of
 100 turns immediately after closing still missed and all 100 after reopening succeeded.
 The Android APK runs at the device's size and skips tests with `size`. Its
-`--headless` mode accepts an initial size.
+`--headless` mode accepts an initial size. The APK also accepts `rotate` and
+`background`. A turn waits for the app's display orientation and fails if
+a lock keeps it in another orientation. The driver restores the previous
+user rotation when it closes. `background 500` presses Home, waits 500 ms
+from the activity's stop and resumes the same app.
 
 To assert that a route stays locked through a turn, use a scripted drive. Catch
 the rejection from `session.rotate("landscapeLeft")`, check that its message
