@@ -96,7 +96,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
 
     /** One hosted field: exact2's node [id], its view, and the node its drawing is recorded into. */
     class Field(val id: Int, val port: Port, val text: FieldText, val node: RenderNode) {
-        var generation = 0
+        var generation by text::generation
         /** Bit 0: it was painted and has a place; bit 1: it takes no touch and no focus. */
         var flags = 0
         /** The scroller whose rows it was painted among (0: none): its view moves as they do. */
@@ -564,6 +564,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     }
 
     private fun release(f: Field) {
+        f.text.inert = true
         fields.remove(f.id)
         byView.remove(f.text)
         ranges.remove(f.id)

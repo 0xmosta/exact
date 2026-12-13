@@ -45,7 +45,7 @@ class FieldsTest {
             val value: String = "$id", val features: String = "", val align: Int = 0, val revision: Int = 0, val caret: Int = 0,
             val clip: FloatArray? = null, val edit: Int = 0, val keyboard: Int = 0, val limit: Int = -1,
             val decorationColor: Int = 0, val decorationThickness: Float = 0f, val placeholder: String = "",
-            val hint: Int = 0, val strikeColor: Int = 0, val strikeThickness: Float = 0f, val underlineOffset: Float = 0f)
+            val hint: Int = 0, val strikeColor: Int = 0, val strikeThickness: Float = 0f, val underlineOffset: Float = 0f, val generation: Int = 0)
 
         fun statement(told: List<Told>): IntArray {
             val words = mutableListOf(told.size)
@@ -58,7 +58,7 @@ class FieldsTest {
             }
             for (t in told) {
                 val clip = t.clip ?: floatArrayOf(0f, 0f, -1f, -1f)
-                words.addAll(listOf(t.id, 0, t.state, 0, t.x.toBits(), t.y.toBits(), t.w.toBits(), t.h.toBits()) + clip.map(Float::toBits) + t.edit)
+                words.addAll(listOf(t.id, t.generation, t.state, 0, t.x.toBits(), t.y.toBits(), t.w.toBits(), t.h.toBits()) + clip.map(Float::toBits) + t.edit)
                 string(t.value)
                 words.addAll(listOf(t.flags, t.keyboard, 0, 0, t.limit, t.align, -16777216, t.hint, 0, 0, 0, 40f.toBits(), 400, 0, 0, t.revision, t.caret, t.caret, t.decorationColor, t.decorationThickness.toBits(), t.strikeColor, t.strikeThickness.toBits(), t.underlineOffset.toBits()))
                 for (s in listOf(t.placeholder, "", family, "", t.features)) string(s)
@@ -1137,6 +1137,119 @@ class FieldsTest {
             ),
             ComposingHost.events,
         )
+    }
+
+    @Config(sdk = [29], shadows = [ComposingHost::class])
+    @Test fun aRouteThatCoversOrRemovesAFieldStopsItsKeyboard() {
+        val (fields, first, _) = twoFields()
+        val ime = requireNotNull(first.onCreateInputConnection(EditorInfo()))
+        val row = Told(1, 0f, 0f, 200f, 48f, 3, value = "seed") // placed but inert
+        fields.told(statement(listOf(row)))
+        assertFalse(ime.commitText("!", 1))
+        assertNull(first.onCreateInputConnection(EditorInfo()))
+        assertEquals("seed", first.text.toString())
+
+        fields.told(statement(listOf(row.copy(state = 1))))
+        first.requestFocus()
+        val next = requireNotNull(first.onCreateInputConnection(EditorInfo()))
+        fields.told(statement(emptyList()))
+        assertFalse(next.setComposingText("x", 1))
+        assertEquals("seed", first.text.toString())
+        ShadowLooper.idleMainLooper()
+        assertFalse(ComposingHost.events.any { it.startsWith("edit:") || it.startsWith("compose:") })
+    }
+
+    @Config(shadows = [ComposingHost::class])
+    @Test fun aKeyboardStillEditingThePreviousRowCannotChangeTheNewOne() {
+        val (fields, first, _) = twoFields()
+        val previous = requireNotNull(first.onCreateInputConnection(EditorInfo()))
+        val row = Told(1, 0f, 0f, 200f, 48f, 1, value = "pear", revision = 1, caret = 4, generation = 1)
+        fields.told(statement(listOf(row)))
+        val current = requireNotNull(first.onCreateInputConnection(EditorInfo()))
+        assertTrue(current.setComposingText("s", 1))
+        ComposingHost.events.clear()
+        assertFalse(previous.finishComposingText())
+        val moved = previous.setSelection(0, 1)
+        val committed = previous.commitText("!", 1)
+        val submitted = previous.performEditorAction(EditorInfo.IME_ACTION_DONE)
+        ShadowLooper.idleMainLooper()
+        assertEquals("pears", first.text.toString())
+        assertEquals(5, first.selectionStart)
+        assertEquals(4, BaseInputConnection.getComposingSpanStart(first.text))
+        assertEquals(emptyList<String>(), ComposingHost.events)
+        assertFalse(moved || committed || submitted)
+        assertTrue(current.commitText("s!", 1))
+        ShadowLooper.idleMainLooper()
+        assertEquals("pears!", first.text.toString())
+        assertEquals(listOf("edit:1:pears!:false", "compose:1:false:pears!"), ComposingHost.events)
+    }
+
+    @Config(sdk = [34], shadows = [ComposingHost::class])
+    @Test fun keyboardEditsInFlightStopWhenTheFieldBecomesReadOnlyOrDisabled() {
+        for (flags in listOf(8, 4)) {
+            val (fields, first, _) = twoFields()
+            val ime = requireNotNull(first.onCreateInputConnection(EditorInfo()))
+            val field = Told(1, 0f, 0f, 200f, 48f, 1, flags = flags, value = "seed")
+            fields.told(statement(listOf(field)))
+            ShadowLooper.idleMainLooper()
+            ComposingHost.events.clear()
+
+            // The keyboard may still hold the connection it opened while the field took edits.
+            val attribute = TextAttribute.Builder().build()
+            val accepted = listOf(
+                ime.commitText("!", 1),
+                ime.deleteSurroundingText(2, 0),
+                ime.deleteSurroundingTextInCodePoints(1, 0),
+                ime.setComposingRegion(0, 1),
+                ime.setComposingText("に", 1),
+                ime.setComposingRegion(0, 1, attribute),
+                ime.setComposingText("か", 1, attribute),
+                ime.commitText("日", 1, attribute),
+                ime.replaceText(0, 1, "本", 1, attribute),
+            )
+            ShadowLooper.idleMainLooper()
+            assertEquals("flags=$flags", "seed", first.text.toString())
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(first.text))
+            assertEquals(emptyList<String>(), ComposingHost.events)
+            assertFalse(accepted.any { it })
+            assertNull(first.onCreateInputConnection(EditorInfo()))
+
+            fields.told(statement(listOf(field.copy(flags = 0, value = "again"))))
+            first.requestFocus()
+            first.setSelection(first.length())
+            val next = requireNotNull(first.onCreateInputConnection(EditorInfo()))
+            assertTrue(next.commitText("!", 1))
+            ShadowLooper.idleMainLooper()
+            assertEquals("again!", first.text.toString())
+            assertTrue(ComposingHost.events.contains("edit:1:again!:false"))
+        }
+    }
+
+    @Config(shadows = [ComposingHost::class])
+    @Test fun aReadOnlyOrDisabledFieldReturnsUnconsumedContentWithoutReplacingItsSelection() {
+        val (fields, first, _) = twoFields()
+        val field = Told(1, 0f, 0f, 200f, 48f, 1, value = "seed")
+        val clip = ContentInfo.Builder(ClipData.newPlainText("word", "ai"), ContentInfo.SOURCE_CLIPBOARD).build()
+        for (flags in listOf(8, 4)) {
+            fields.told(statement(listOf(field.copy(flags = flags))))
+            first.setSelection(1, 3)
+            val left = first.performReceiveContent(clip)
+            ShadowLooper.idleMainLooper()
+            assertEquals("flags=$flags", "seed", first.text.toString())
+            assertSame(clip, left)
+            assertFalse(first.onTextContextMenuItem(android.R.id.cut))
+            assertEquals(View.AUTOFILL_TYPE_NONE, first.autofillType)
+            first.autofill(android.view.autofill.AutofillValue.forText("auto"))
+            assertEquals("seed", first.text.toString())
+            assertEquals(1, first.selectionStart)
+            assertEquals(3, first.selectionEnd)
+        }
+        fields.told(statement(listOf(field)))
+        first.setSelection(1, 3)
+        assertNull(first.performReceiveContent(clip))
+        ShadowLooper.idleMainLooper()
+        assertEquals("said", first.text.toString())
+        assertEquals(listOf("edit:1:said:false"), ComposingHost.events.filter { it.startsWith("edit:") })
     }
 
     @Config(shadows = [ComposingHost::class])
