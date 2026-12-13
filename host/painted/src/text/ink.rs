@@ -736,10 +736,10 @@ impl Index {
         let chunked = lines
             .lines
             .iter()
-            .any(|line| lines.glyphs_of(line).len() > GLYPHS_PER_CHUNK);
+            .any(|line| line.glyph_count() > GLYPHS_PER_CHUNK);
         let chunk_count = if chunked {
             lines.lines.iter().try_fold(0usize, |n, line| {
-                n.checked_add(lines.glyphs_of(line).len().div_ceil(GLYPHS_PER_CHUNK))
+                n.checked_add(line.glyph_count().div_ceil(GLYPHS_PER_CHUNK))
             })?
         } else {
             0
@@ -791,20 +791,26 @@ impl Index {
                     // For a single styled run, shaping and wrapping start
                     // afresh at each hard break. Compare its source once
                     // for all its visual lines, regardless of glyph count.
+                    let a = &p.source.data.lines[line.hard as usize].shape;
+                    let b = &old.source.data.lines[other.hard as usize].shape;
                     same_hard = ((line_no == 0 || old_lines.lines[line_no - 1].hard != other.hard)
                         && (line.hard == 0) == (other.hard == 0)
                         && !(line.hard == 0
                             && p.source.spec.text_wrap_style
                                 == exact_kernel::TextWrapStyle::Balance)
-                        && p.source.data.lines[line.hard as usize].text
-                            == old.source.data.lines[other.hard as usize].text)
+                        && (Arc::ptr_eq(a, b) || a.text == b.text))
                         .then_some(other.hard);
                 }
                 (same_hard == Some(other.hard)
                     && baseline.to_bits() == old.baselines[line_no].to_bits()
-                    && lines.glyphs_of(line).len() == old_lines.glyphs_of(other).len())
+                    && line.glyph_count() == other.glyph_count())
                 .then_some(index)
             });
+            if let Some(old) = reusable.filter(|old| !chunked && old.chunks.is_empty()) {
+                result.spans[leaves + line_no] = old.spans[old.leaves + line_no];
+                result.leaf_inputs[line_no] = old.leaf_inputs[line_no];
+                continue;
+            }
             for (chunk, glyphs) in lines.glyphs_of(line).chunks(GLYPHS_PER_CHUNK).enumerate() {
                 let first = chunk * GLYPHS_PER_CHUNK;
                 let leaf = (if chunked {

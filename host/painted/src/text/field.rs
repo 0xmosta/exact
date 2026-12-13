@@ -1,7 +1,7 @@
 //! Editing geometry from the immutable glyphs and CSS line boxes used to paint a field.
 use super::{shaping::ShapeData, LayoutRun, Paragraph, Spec, TextEngine};
 use exact_kernel::{Direction, TextAlign};
-use std::{collections::HashMap, ops::Range, rc::Rc};
+use std::{ops::Range, rc::Rc, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 type Rect = (f32, f32, f32, f32);
@@ -285,49 +285,66 @@ impl Geometry {
         previous: Option<(&Paragraph, &Geometry)>,
     ) -> Self {
         let data = &paragraph.source.data;
-        let mut retained = HashMap::new();
-        let key = |run: &LayoutRun<'_>| (run.text.as_ptr(), run.glyphs[0].start);
-        if let Some((old, geometry)) =
-            previous.filter(|(p, _)| !masked && p.source.data.strut_font == data.strut_font)
-        {
-            // Only a shared shape owns the same hard-line text and font metrics.
-            // Its first visual cluster identifies the row when wrapping changes.
-            for (run, line) in old.layout_runs().zip(&geometry.lines) {
-                if !run.glyphs.is_empty() {
-                    retained.insert(key(&run), (run.glyphs, &line.spans));
-                }
-            }
-        }
+        let previous = previous.filter(|(old, _)| {
+            !masked
+                && old.source.data.strut_font == data.strut_font
+                && paragraph.flow.is_none()
+                && old.flow.is_none()
+        });
+        let layout = paragraph.lines();
+        let count = layout.lines.len();
+        // The same shape supplies the text and font metrics. A soft wrap
+        // can still change which glyphs appear together on a visual line.
+        let retained = |row: usize| {
+            let (old, geometry) = previous?;
+            let lines = old.lines();
+            let line = &layout.lines[row];
+            let matched = |i: usize| {
+                let other = lines.lines.get(i)?;
+                (Arc::ptr_eq(
+                    &data.lines[line.hard as usize].shape,
+                    &old.source.data.lines[other.hard as usize].shape,
+                ) && layout.glyphs.same_line(line, &lines.glyphs, other))
+                .then(|| &geometry.lines[i].spans)
+            };
+            // A row before the edit keeps its index. After the edit it keeps its
+            // distance from the end, even if the replacement changed wrapping.
+            matched(row).or_else(|| matched(lines.lines.len().checked_sub(count - row)?))
+        };
         let mut hard_starts = vec![(0, 0)];
         let mut units = 0;
-        for (byte, c) in value.char_indices() {
-            units += c.len_utf16() as u32;
-            if !masked && c == '\n' {
-                hard_starts.push((byte + 1, units));
+        let mut byte = 0;
+        for piece in value.split_inclusive('\n') {
+            byte += piece.len();
+            units += if piece.is_ascii() {
+                piece.len()
+            } else {
+                piece.encode_utf16().count()
+            } as u32;
+            if !masked && piece.ends_with('\n') {
+                hard_starts.push((byte, units));
             }
         }
         let (ascent, descent) = data.strut_font;
         let area = |y: f32| (y - ascent, ascent + descent);
-        let mut lines: Vec<Line> = Vec::new();
+        let mut lines: Vec<Line> = Vec::with_capacity(count);
         let mut first_row = 0;
         let mut preceding = 0..0;
         let empty_spans: Rc<[Span]> = Rc::default();
         let mut mapped_line = None;
-        for run in paragraph.layout_runs() {
-            let (byte, base) = hard_starts[run.line_i];
+        for (row, line) in layout.lines.iter().enumerate() {
+            let (byte, base) = hard_starts[line.hard as usize];
             if lines.last().is_some_and(|line| line.base != base) {
                 preceding = first_row..lines.len();
                 first_row = lines.len();
             }
             let peer = preceding.next();
-            let spans = if value.is_empty() || run.glyphs.is_empty() {
+            let spans = if value.is_empty() || line.glyph_count() == 0 {
                 empty_spans.clone()
-            } else if let Some((_, spans)) = retained
-                .get(&key(&run))
-                .filter(|(glyphs, _)| std::ptr::eq(*glyphs, run.glyphs) || *glyphs == run.glyphs)
-            {
+            } else if let Some(spans) = retained(row) {
                 Rc::clone(spans)
             } else {
+                let run = paragraph.layout_run(row).unwrap();
                 // Wrapped rows index the same hard line. A flowed row indexes the whole paragraph.
                 if mapped_line.as_ref().is_none_or(|(i, _)| *i != run.line_i) {
                     let end = hard_starts.get(run.line_i + 1).map_or(value.len(), |s| s.0);
@@ -347,17 +364,18 @@ impl Geometry {
                     spans.into()
                 }
             };
+            let (top, baseline, height) = paragraph.line_band(row);
             let start = base + spans.first().map_or(0, |s| s.start);
             let end = base + spans.last().map_or(0, |s| s.end);
             lines.push(Line {
                 start,
                 end,
                 base,
-                top: run.line_top,
-                height: run.line_height,
-                baseline: run.line_y,
+                top,
+                height,
+                baseline,
                 empty_x: if lines.is_empty() { first_x } else { empty_x },
-                text: area(run.line_y),
+                text: area(baseline),
                 spans,
             });
             if value.is_empty() {
