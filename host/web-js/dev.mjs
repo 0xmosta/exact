@@ -1149,6 +1149,8 @@ for(;;){
   const residentMaps = residentPlanMaps(port);
   // Serialize lock and listener handover across deletion, recreation and manifest changes.
   function mountForma(path) {
+    // contract forma serve refuses designs outside the app directory (e.g. a linked workspace package's theme).
+    if (path) { try { if (!within(realpathSync(app.dir), realpathSync(path))) path = null; } catch { /* absent design handled by formaServer */ } }
     if (wanted === path && !forma?.down) return changing;
     wanted = path;
     changing = changing.catch(() => {}).then(async () => {
