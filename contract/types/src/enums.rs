@@ -2,6 +2,7 @@
 use super::{checks, err, infer, Ref, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{EnumDecl, Expr};
 use exact_plan::Stdlib;
+use std::sync::Arc;
 
 /// A finite string vocabulary, optionally carrying the declared `enum Name`
 /// that introduced it (#2290).
@@ -18,16 +19,16 @@ pub struct EnumTy {
 
 impl EnumTy {
     /// An anonymous inline `enum<...>`.
-    pub fn unnamed(values: Vec<String>) -> Self {
-        Self { name: None, values }
+    pub fn unnamed(values: Vec<String>) -> Arc<Self> {
+        Arc::new(Self { name: None, values })
     }
 
     /// A top-level named `enum Name`.
-    pub fn named(name: String, values: Vec<String>) -> Self {
-        Self {
-            name: Some(name),
-            values,
-        }
+    pub fn named(decl: &EnumDecl) -> Arc<Self> {
+        Arc::new(Self {
+            name: Some(decl.name.clone()),
+            values: decl.values.iter().map(|(v, _)| v.clone()).collect(),
+        })
     }
 }
 
@@ -72,18 +73,15 @@ pub(super) fn declare(decls: &[EnumDecl], shapes: &mut Shapes) -> Result<(), Typ
                 decl.span,
             );
         }
-        shapes.enums.insert(
-            decl.name.clone(),
-            decl.values.iter().map(|(v, _)| v.clone()).collect(),
-        );
+        shapes.enums.insert(decl.name.clone(), EnumTy::named(decl));
     }
     Ok(())
 }
 
 /// Unify two finite vocabularies, preserving the declared name only when both
 /// sides carry the same name and member list.
-pub(super) fn unify(a: &EnumTy, b: &EnumTy) -> EnumTy {
-    if a.values == b.values && a.name == b.name {
+pub(super) fn unify(a: &Arc<EnumTy>, b: &Arc<EnumTy>) -> Arc<EnumTy> {
+    if a.name == b.name && a == b {
         return a.clone();
     }
     let mut values = a.values.clone();
@@ -400,6 +398,9 @@ mod tests {
             crate::INFER_CALLS.set(0);
             let result = crate::infer(expr, &crate::Scope::default(), &shapes).unwrap();
             assert_eq!(result.to_string(), ty);
+            if let crate::Ty::Enum(kind) = result {
+                assert!(std::sync::Arc::ptr_eq(&kind, &shapes.enums["Kind"]));
+            }
             assert_eq!(crate::INFER_CALLS.get(), expr.walk().count());
         }
     }

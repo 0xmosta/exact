@@ -76,7 +76,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
     /// A finite vocabulary of strings, optionally named by top-level `enum`.
-    Enum(EnumTy),
+    Enum(Arc<EnumTy>),
     /// `number`
     Number,
     /// `string`
@@ -204,7 +204,7 @@ pub struct Shapes {
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
     /// Declared named `enum`s → allowed string members in order (#2290).
-    pub enums: BTreeMap<String, Vec<String>>,
+    pub enums: BTreeMap<String, Arc<EnumTy>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
     /// (LLP 1035.005.000 D3); the compiler's own are left out.
     pub declared: std::collections::BTreeSet<String>,
