@@ -4244,7 +4244,7 @@ separately from the remembered stop so unfocused removal does not steal focus, a
 `focus(id)` on a surviving neighbour — or a fallback control outside the group — when the
 focused item is removed. That removal `focus(id)` is for groups with no row in the `roles`
 table (and for hosts without built-in removal recovery yet): for a painted `radiogroup`,
-`tablist` or `menu` on Linux, Windows and Android, the host moves the focus to the next
+`tablist` or `menu` on the web, Linux, Windows and Android, the host moves the focus to the next
 eligible member, else the nearest preceding one, when a surviving group's focused member is
 removed, unless the commit's own `focus(id)`, `blur()` or another surface takes it
 (LLP 1166.000 D6). Roving `tabindex` keeps the group to one Tab stop on the web, macOS,

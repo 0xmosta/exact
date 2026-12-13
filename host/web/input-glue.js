@@ -1,6 +1,6 @@
 import { navigation, navigationRoots, treeWatch, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination, menuRowFocusable } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
-import { performShortcut, replayShortcuts, replayMenuKeys, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton, watchMenuHover } from './shortcut-keys.js';
+import { performShortcut, replayShortcuts, replayMenuKeys, removalRecovery, radioGroup, radiosOf, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton, watchMenuHover } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -1186,6 +1186,11 @@ export function createInputHandlers(opts) {
   };
   return {
     arrive, // once the piece is made (the stack as it stands), then after each commit's tree, its focus commands and its `autofocus`
+    ...((ROVING || RADIO_GROUPS) && removalRecovery(root, el => {
+      // A direct radio group takes precedence over an enclosing menu.
+      const radio = RADIO_GROUPS && radioGroup(el);
+      return radio ? [radio, radiosOf] : [ROVING && el.closest(ROVES), ROVING && roversOf];
+    })),
     ...(SHORTCUTS && { replayShortcuts(keys) { replayShortcuts(keys, root, inertAncestor, backButton); } }),
     ...(ROVING && { replayMenuKeys(keys) { replayMenuKeys(keys, root, ready); } }),
     ...(WASM_HOST && {

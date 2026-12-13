@@ -952,6 +952,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false, recor
     }),
     { unrun: () => withEvent(null, null, () => unrun('its tree update never ran')) },
   );
+  let recover;
   // the tree update; inside a view transition when it may hand on a shared element's name (LLP 1013.000 D7)
   const update = () => {
     if (Poisoned) {
@@ -959,12 +960,14 @@ export function commit(f, what = 'commit', finished, presenceSnap = false, recor
       return false;
     }
     for (const f of Before) f();
+    // Only a region or list update can remove a focused member. Share the scan with presence.
+    const regions = (Pres || Input?.watchRemoval) && Queue.some(n => !n.gone && (n.$r || n.$listRows));
+    if (regions) recover = Input?.watchRemoval?.();
     // presence measures what it tracks, and what may gain the row, before the tree changes (LLP 1063); when the flush
     // will run no effect it writes nothing, and presence measures nothing (`still`)
     if (Pres) {
       const ops = Probes?.gains() ?? [], still = !due();
-      const regions = !still && Queue.some(n => !n.gone && (n.$r || n.$listRows));
-      Pres.before({ ops, still, presenceSnap }, Views, regions ? Probes?.departures?.() : undefined);
+      Pres.before({ ops, still, presenceSnap }, Views, !still && regions ? Probes?.departures?.() : undefined);
     }
     const prevActions = globalThis.__exactCommitTraps !== false ? UpdateActions : null;
     if (globalThis.__exactCommitTraps !== false) UpdateActions = attempt.actions ?? null;
@@ -1046,6 +1049,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false, recor
     if (!Booting) {
       autofocus();
       Input?.arrive();
+      recover?.();
     }
     Sched?.scan(true, Sched?.changed(queued) ?? changed); // a free queue's waiting send is due (LLP 1092 D3)
     // The next answer can be synchronous. Dispatch this answer's storage
@@ -1327,6 +1331,7 @@ function command(name, args, from) {
   if (Sounds.own.has(name)) return;
   if (Origin.refused?.(name, cause, args)) return;
   if (!f) { say(`refused: ${name} is not a command this runtime carries`); return; }
+  Input?.focusIntent?.(name, args);
   Hooks.adoptCommand?.(name, args);
   Origin.as(cause, () => (f.cause ? f(cause, ...args) : f.origin ? f(cause.origin, ...args) : f(...args)));
 }
