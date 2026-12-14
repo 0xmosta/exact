@@ -4103,16 +4103,19 @@ A `net.fetch` line names one origin (`https://api.example.com`), every host
 under one domain (`https://*.example.com`), `loopback`, `local-network`, or a
 whole scheme, written as CSP writes a scheme source: `net.fetch https:` or
 `net.fetch http:` admits any host at any port of that scheme, for a server the
-person names at run time. `net.fetch loopback` admits `http:` and `https:` to a
-loopback host (`127.0.0.0/8`, `[::1]`, an IPv4-mapped IPv6 address carrying
-`127.0.0.0/8`, or exact ASCII case-insensitive `localhost` with at most one
-trailing dot) at any port, with no trailing modifier, for a local helper process
-on an ephemeral port (LLP 1016 D6); it requires no `device.local-network` grant
-and sets no Apple Local Network or ATS keys. `net.websocket` takes an origin, a
-subdomain wildcard (`wss://*.example.com` or `ws://*.example.com`), `loopback`
-(`ws:` and `wss:` to the same loopback hosts at any port), `local-network`, or
-`wss:`/`ws:` the same way; its scheme is `wss` or `ws`, and a line with another
-(`net.websocket https://example.com`) fails the build. In either family's
+person names at run time, except a literal cloud metadata address
+(`169.254.169.254`, its IPv4-mapped form or `[fd00:ec2::254]`). `net.fetch
+loopback` admits `http:` and `https:` to a loopback host (`127.0.0.0/8`,
+`[::1]`, an IPv4-mapped IPv6 address carrying `127.0.0.0/8`, or exact ASCII
+case-insensitive `localhost` with at most one trailing dot) at any port, with no
+trailing modifier, for a local helper process on an ephemeral port (LLP 1016
+D6); it requires no `device.local-network` grant and sets no Apple Local Network
+or ATS keys. `net.websocket` takes an origin, a subdomain wildcard
+(`wss://*.example.com` or `ws://*.example.com`), `loopback` (`ws:` and `wss:` to
+the same loopback hosts at any port), `local-network`, or `wss:`/`ws:` (any host
+at any port of that scheme, without `net.fetch`'s metadata exclusion); its
+scheme is `wss` or `ws`, and a line with another (`net.websocket
+https://example.com`) fails the build. In either family's
 subdomain wildcard, `*` must be the whole leftmost label, the suffix must have
 at least two labels and must not be an IP address, and userinfo, paths, queries
 and fragments are refused (a trailing `/` is allowed). Only hosts strictly under
@@ -4136,7 +4139,8 @@ page, and the client fetches it after adoption.
 In the browser, a website's `fetch('/_data/page.json')` starts at the base URL's origin root and
 `fetch('data/page.json')` starts at the document base, including a `<base href>`.
 A stream uses the same base. The resolved URL needs an ordinary grant. For
-unrelated HTTPS sites, `net.fetch https:` admits every HTTPS origin in the browser.
+unrelated HTTPS sites, `net.fetch https:` admits every HTTPS origin in the
+browser except those literal cloud metadata addresses.
 
 For a web app served on several domains, `net.fetch self` admits the document's
 HTTP(S) scheme, host and port. A `<base>` changes where the browser resolves
