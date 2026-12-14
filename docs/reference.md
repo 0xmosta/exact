@@ -3565,6 +3565,11 @@ removed when the command exits; they can run beside the loop.
 shortcuts: `i` iOS, `I` pick a simulator, `m` macOS, `a` Android, `w` browser, `r` reload,
 `l` logs, `q` quit. `--ios`, `--mac`, `--android` or `--open` launch a platform once the
 server listens; `--no-interactive` turns the keys off.
+`--phone <udid|name>` (or `EXACT_PHONE`) makes `i` and `--ios` build for and launch on
+that connected iPhone instead of a simulator; `I` still picks a simulator. The phone
+cannot reach the loop's loopback URL, so it opens `EXACT_PHONE_URL`, this loop's
+address on the phone's network (with `--lan`, the printed LAN URL). Without
+`EXACT_PHONE_URL`, `i` and `--ios` print a message that names it and launch nothing.
 
 A development `ios --run` or `mac --run` without `--url` connects to a dev loop already
 running for the app and prints its URL; `--no-live` launches the app standalone instead.

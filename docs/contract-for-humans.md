@@ -1227,6 +1227,11 @@ would draw a WOFF2 family in a fallback face, so the first WOFF2 face a native
 app's `app.contract` declares moves its compatibility id and ships in a new
 binary, not as an update. A face only its watch entry declares leaves the id as
 it is, and the web's id does not move.
+On the web JS target, each declared face is `font-display: optional`: a font
+that arrives after its short block period is not drawn in that page view.
+`app.json`'s `host.web.fontDisplay` (`swap`, `fallback`, `block` or `auto`)
+replaces it. `swap` and `block` show the font when it arrives, and `fallback`
+shows it only if it arrives within its short swap period (CSS Fonts 4 §2.4).
 A face is an `@font-face` rule: one weight, or for a variable file a range
 (`100 1000`), which draws every `font-weight` in it on the file's `wght` axis.
 The one-line form takes the file's own ranges, so a variable file declared
