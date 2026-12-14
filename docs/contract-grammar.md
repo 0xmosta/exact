@@ -2550,7 +2550,10 @@ browser fetches lazy rows at the page's first layout, not while it parses the do
 and the rest as they come near. Web targets pass the authored `decoding` word (defaulting
 to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts decode
 displayed pictures as they arrive, whatever the word: a frame shows the pixels already
-decoded for it, and a picture still decoding shows in a later frame (LLP 1145 D6).
+decoded for it, and a picture still decoding shows in a later frame (LLP 1145 D6). On
+iOS and tvOS, and in a Mac view an embedder places in a window, a session's first frame
+waits at most 100 ms for decodes already running for pictures inside the window (not an
+SVG's), so a picture nearly ready shows with the first screen (LLP 1011 §4).
 
 A `button` is the platform's own control by default (LLP
 1104 D1). Your bare box
