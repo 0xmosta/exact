@@ -7617,6 +7617,36 @@ app still running under `keepRunning`. A one-window macOS app with a placed stat
 hide its window. The host logs a refusal where the app cannot hide its
 window. The agent lists the items as `state.statusItems` and `state.dockMenu`.
 
+With `host.macos.activationPolicy` set to `"accessory"`, the first window
+starts hidden. Selecting a route or sizing the window leaves it hidden.
+In a Mac test, tap the status item that shows the window before tapping
+a page control. For example, give the status button a test ID and call
+bare `focus()` from its action.
+
+```contract
+component App
+  state checked = false
+  action check
+    checked = true
+  action showWindow
+    focus()
+  view
+    main
+      button "Show" -exact-menu="status" press=showWindow testId="show"
+      button "Check" press=check testId="check"
+```
+
+```contract-test
+test "show the accessory window"
+  tap "show"
+  tap "check"
+  expect state checked == true
+```
+
+On the default test clock the window stays behind other apps and the
+Mac host does not activate the app. Omit the first tap when testing
+hidden launch.
+
 
 `frame(id)` and `measure("literal-id")` are action-only geometry reads returning
 `Geometry` (`x`, `y`, `width`, `height`, `provisional`, `unavailable`). Handle `unavailable` and `provisional`.
