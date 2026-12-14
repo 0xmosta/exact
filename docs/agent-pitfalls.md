@@ -111,6 +111,14 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
   (Web split metadata fixtures, `lower-zero-size`, 2026-10-14.)
 
+- **A Mac menu command can leave a focus ring behind a page.** `-exact-menu="about"`
+  adds a menu item and keeps the page button. For a Mac-only command, use
+  `aria-label` for the title and `tabindex=-1` to skip the button when tabbing.
+  Give the empty button one pixel in each dimension to pass the first-frame
+  size check. Absolute positioning keeps it out of flow and `pointer-events="none"`
+  passes clicks through. See the
+  [binary updates recipe](recipes/mac-binary-updates.md).
+
 - **`bake-zero-size` skips a zero-area button that no person can reach at the first frame:**
   a button is exempt if it or an ancestor is `display="none"`, a closed `dialog`, or `inert`,
   or if its computed `visibility` is not `visible` (`aria-hidden`, `pointer-events="none"`, and
