@@ -1465,7 +1465,7 @@ test('analytics posts page views, home page clicks and section views, and page v
   expect(await page.context().cookies()).toEqual([]);
 }));
 
-registerWebMcpTests({ withPage, withProduction, visitProduction, visitWithTools, until, named, production: PRODUCTION });
+registerWebMcpTests({ dist, withPage, withProduction, visitProduction, visitWithTools, until, named, production: PRODUCTION });
 
 test('analytics posts nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
   for (const [label, open] of [

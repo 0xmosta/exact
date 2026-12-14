@@ -98,6 +98,7 @@ pub struct Output {
     pub input: Vec<&'static str>,
     pub paint: String,
     pub names: String,
+    pub webmcp: Option<String>,
     /// Build routes as JSON: locations (including the not-found page), or
     /// enumeration records with the route's name, pattern, source and arguments.
     pub pages: String,
@@ -855,6 +856,7 @@ pub fn emit_with_answers(
     Ok(Output {
         js,
         paint: crate::paint::runtime(plan),
+        webmcp: crate::calls::webmcp(plan),
         css,
         nodes: em
             .nodes
