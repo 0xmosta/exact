@@ -625,7 +625,8 @@ one action after the first active commit, a changed key or a reopened gate. Pend
 changes coalesce, a closed gate cancels them, and a refused action waits for another
 key change or activation. The host applies each preceding commit before the action
 runs; the virtual clock need not move. Cycles through change actions and their
-trigger inputs are refused (`analyze-change-cycle`).
+trigger inputs are refused (`analyze-change-cycle`). See how to
+[finish a pending request once](recipes/pending-request.md).
 
 A `sequence` (LLP 1125 D2) declares what should play, as a value, and the
 runner plays it: the gate is a task's, and its body is exactly one
