@@ -1125,11 +1125,11 @@ test('WebMCP reads headings after an inline code span that starts with three bac
   const path = '/docs/reference/developer/generate-typescript-data-source-types';
   const call = await visitWithTools(page, path);
   const info = await call('get_page_info', { path });
-  const section = await call('get_page_markdown', { path, section: 'Notifications' });
-  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'Notifications' });
-  expect(section).toMatchObject({ outcome: 'ok', value: expect.stringContaining('\n## Notifications\n') });
-  await page.getByRole('heading', { level: 2, name: 'Notifications', exact: true }).waitFor();
-  expect(await page.getByTestId('toc').getByRole('link', { name: 'Notifications', exact: true }).getAttribute('href')).toBe(`${path}#notifications`);
+  const section = await call('get_page_markdown', { path, section: 'What a data module can use' });
+  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'What a data module can use' });
+  expect(section).toMatchObject({ outcome: 'ok', value: expect.stringContaining('\n## What a data module can use\n') });
+  await page.getByRole('heading', { level: 2, name: 'What a data module can use', exact: true }).waitFor();
+  expect(await page.getByTestId('toc').getByRole('link', { name: 'What a data module can use', exact: true }).getAttribute('href')).toBe(`${path}#what-a-data-module-can-use`);
 }));
 
 test('WebMCP page info uses metadata and headings from one build', () => withPage({}, async page => {

@@ -26,21 +26,34 @@ capabilities.
   - [Compound parts and copied components](#compound-parts-and-copied-components)
 - [Data requests and side effects](#data-requests-and-side-effects)
   - [A TypeScript package for the data module](#a-typescript-package-for-the-data-module)
+- [Sign-in providers (`@exact/oauth`)](#sign-in-providers-exactoauth)
   - [Native sign-in](#native-sign-in-exactsign-in)
+- [Supabase](#supabase)
   - [Tools: what a call answers](#tools-what-a-call-answers)
 - [Views, layout, and interaction](#views-layout-and-interaction)
   - [Tabular numbers](#tabular-numbers)
-  - [Composite widgets](#composite-widgets)
+- [Menus, dialogs, and popovers](#menus-dialogs-and-popovers)
+- [Route scrolling, header bars, and images](#route-scrolling-header-bars-and-images)
+- [Composite widgets](#composite-widgets)
   - [Announcing a change](#announcing-a-change)
-  - [Sound, MIDI and media](#sound-midi-and-media)
+- [Sound, MIDI and media](#sound-midi-and-media)
+- [Native views: touch input](#native-views-touch-input)
+- [Native SDK dependencies](#native-sdk-dependencies)
 - [Routes and web documents](#routes-and-web-documents)
 - [Tabs and stacks](#tabs-and-stacks)
+- [Head tags on the web](#head-tags-on-the-web)
 - [Time, motion, graphics, and platform facts](#time-motion-graphics-and-platform-facts)
+- [Motion that follows a scroll](#motion-that-follows-a-scroll)
+- [Geometry reads and native extensions](#geometry-reads-and-native-extensions)
+- [Viewport, page lifecycle, and surfaces](#viewport-page-lifecycle-and-surfaces)
 - [Inspection and testing](#inspection-and-testing)
+- [The driver's operations](#the-drivers-operations)
 - [Repair common mistakes](#repair-common-mistakes)
 - [Completion criteria](#completion-criteria)
 - [CSS layout and painting](#css-layout-and-painting)
-  - [Importing a shadcn or Tailwind theme](#importing-a-shadcn-or-tailwind-theme)
+- [Text layout and typography](#text-layout-and-typography)
+- [Colours and type](#colours-and-type)
+- [Importing a shadcn or Tailwind theme](#importing-a-shadcn-or-tailwind-theme)
 
 ## Orient and choose the right layer
 
@@ -2099,7 +2112,7 @@ waits until the data source is ready`). Live requests run after that under host 
 or authenticated network session is available while baking. See
 [the data-module reference](reference.md#generate-typescript-data-source-types).
 
-### Sign-in providers (`@exact/oauth`)
+## Sign-in providers (`@exact/oauth`)
 
 The `oauth` recipe is the code; this is each provider's configuration, as its
 documentation requires (LLP 1146; the IDs are `packages/oauth/test/PROVIDERS.md`'s).
@@ -2375,7 +2388,7 @@ first bearer, for example `"token":"reader-2-test"`. The fixture refuses a
 value it already issued until reset. To exercise the sign-in button and the
 callback itself, start signed out, tap the button and use `authorize`.
 
-#### HTTPS callbacks
+### HTTPS callbacks
 
 For a backend that accepts only HTTPS return URLs, declare
 `auth.callback https://app.example/auth/return` instead of the custom-scheme
@@ -2713,12 +2726,12 @@ signOut: async (_a, store) => {
   answers 501. The [HTTPS callback setup](#https-callbacks) describes the
   signing identities and association files.
 
-### Supabase
+## Supabase
 
 The `supabase` recipe wires the session and a table; this is the rest. It was
 tried against a loopback stand-in for Supabase's APIs, not a live project.
 
-#### Supabase session
+### Supabase session
 
 Copy `supabase.ts` whole, this section's code and the next one's. The origin and the publishable key are settings:
 `"env": ["SUPABASE_URL", "SUPABASE_KEY"]` in app.json, their values in
@@ -2823,7 +2836,7 @@ export async function supabase(store: Store, now?: number, user?: string) {
 }
 ```
 
-#### Supabase sign-out and Apple sign-in
+### Supabase sign-out and Apple sign-in
 
 The rest of `supabase.ts`:
 
@@ -2859,7 +2872,7 @@ export async function sha256(text: string) {
 }
 ```
 
-#### Supabase accounts
+### Supabase accounts
 
 - **The project:** enable anonymous sign-ins; give each table a `user_id uuid
   default auth.uid()` column and row-level security policies on it for the
@@ -2902,7 +2915,7 @@ export async function sha256(text: string) {
   the exchange behind your server and an HttpOnly cookie ([web
   sessions](recipes/web-sessions.md)).
 
-#### Supabase Storage and Functions
+### Supabase Storage and Functions
 
 From a test app's sources, after `const { db, storage, functions, user,
 headers } = await supabase(store, now, owner)` and `images =
@@ -2925,7 +2938,7 @@ const res = await fetch(`${PROJECT}/storage/v1/object/images/${user.id}/photo.jp
 if (!res.ok) throw new Error((await res.json()).message);
 ```
 
-#### Supabase limits
+### Supabase limits
 
 - **`@supabase/auth-js`, and so `@supabase/supabase-js`.** The build refuses
   both for their uses of the DOM's and Node's globals: the Auth client reads
@@ -3583,6 +3596,8 @@ dialog or popover with `commandfor` and `command="show-modal"`,
 bound, and an empty target is no target. `href`, `action` and swipe attributes
 remain refused. `-exact-enabled` transitions are not available.
 
+## Menus, dialogs, and popovers
+
 **Exact's menu rule** (LLP 1021): a row of a menu (`popover role="menu"`)
 whose `popovertarget` (or `commandfor` with `command="show-popover"` or `"toggle-popover"`) names a
 popover that is no menu opens it as if by the menu's own invoker (the button
@@ -3884,7 +3899,11 @@ stop in both modes. Their native control owns focus and editing keys;
 Disabled, inert and hidden controls stay out of the loop; `tabindex=-1` allows
 explicit focus while excluding sequential focus.
 
-`contract vocab <name>` lists each one's props. A route does not scroll by
+`contract vocab <name>` lists each one's props.
+
+## Route scrolling, header bars, and images
+
+A route does not scroll by
 itself: its content goes in a `scroll`, `list` or `overflow-y="auto"` box, which is
 the bar's scroller with nothing written (`navigationScroll` names another; "Routes
 and web documents"). On Apple, `logs` journals `route-overflow` when the active
@@ -4220,7 +4239,7 @@ beneath its own directory, an absolute path or a `data:` URL, a regular file of 
 source is an `error` there. A drive sees both after `clock +<ms>
 real`; `clock settle` can return just before them.
 
-### Composite widgets
+## Composite widgets
 
 A composite widget's focus and keys come from its structure — a built-in tag or an ARIA
 `role` — rather than focus-behaviour attributes or traversal commands (LLP 1115,
@@ -4244,7 +4263,7 @@ lowercase role written alone.
 | Combobox or command palette | `input role="combobox"` (`aria-controls`, `aria-activedescendant`) with `role="listbox"` of `role="option"` (`tabindex=-1`, `retainFocus=true`) | Recipe | [Combobox](recipes/combobox.md). `aria-controls` suppresses `lower-role-keys` when the compiler can match the listbox's `id` statically (a literal `id` it resolves from `aria-controls`, or the same expression on both); `aria-activedescendant` is read only by the web today. On the web, a command palette is the same recipe in a `dialog`: guard its `Escape` branch with `and open and hits.length > 0` so Escape closes open options and the next Escape dismisses the dialog. |
 | In-page `toolbar` (and unprojected `toolbarPlacement`), focusable `listbox` (including multi-select), `tree`, `treegrid`, `grid`, in-window `menubar` | Element with that `role` and a `key` action | App `key` action | [A hand-painted group](#a-hand-painted-group). On a literal composite `role` without built-in keys (including another spelling of `radiogroup`, `tablist` or `menu`), the compiler warns with `lower-role-keys` unless the group or a descendant has `key` or `keycapture`, another element's `aria-controls` matches its `id` statically, or a `toolbar` sets `toolbarPlacement` (which silences the warning even where the bar is not projected). Members keep their ordinary focusability: use a focusable control as each cell (such as `button role="gridcell"` in a `grid`). For the macOS menu bar, place buttons with `-exact-menu` rather than `role="menubar"`. |
 
-#### A hand-painted group
+### A hand-painted group
 
 Put `key=` on the member controls (a wrapper box with `key=` adds a Tab stop on the web
 and Linux; [keys](contract-grammar.md#keys)), give each mounted instance a unique `id`
@@ -4382,7 +4401,7 @@ something to say, and change its text ([recipe](recipes/announce.md)):
 | Linux on Wayland | AccessKit sends an AT-SPI `Object:Announcement` when a live name changes or arrives, with the text and its polite or assertive priority. Orca speaks it. Headless, KMS and VNC have no desktop publisher. |
 | watchOS | nothing: the watch entry refuses `aria-live`, and its SwiftUI driver posts no announcement for a `status` or `alert` |
 
-### Sound, MIDI and media
+## Sound, MIDI and media
 
 A sound effect is a declared WAV that an action plays (LLP
 1096): `sound "assets/…wav"` at the
@@ -4946,7 +4965,7 @@ scrolling a strip of choices to one moves the sheet's form too. `block="nearest"
 scroller that already shows it alone and `inline` places it across the strip:
 ``scrollIntoView(`icon-${i}`, block="nearest", inline="start", behavior="instant")``.
 
-### Native views: touch input
+## Native views: touch input
 
 On Android, a hosted module's `View` receives `dispatchTouchEvent` in its own
 coordinates. Returning `true` for `ACTION_DOWN` accepts delivery. A drag past
@@ -5232,7 +5251,7 @@ focusable hotspots. Linux has no screen-reader bridge. Android, Windows and
 physical-phone behaviour remain unqualified; watchOS and the terminal have
 no GPU surface.
 
-### Native SDK dependencies
+## Native SDK dependencies
 
 An Apple implementation names Swift Package Manager products in its
 `apple/exact.json` (LLP 1133.001 D9, expo/exact#751):
@@ -6616,7 +6635,7 @@ policy belongs to the site's renderer/build pipeline; follow
 LLP 1048.003. Do not claim SEO,
 streaming, or deployment correctness from a client-only screenshot.
 
-### Head tags on the web
+## Head tags on the web
 
 `app.json`'s `host.web.head` lists tags the web build writes into the `<head>` of every
 document: the shell, each page rendered at build or per request, and the 404 page. It is
@@ -6961,7 +6980,7 @@ prefetched row's animations until the row first overlaps its list's port.
 `"none"` starts them on insertion. Reveal preserves authored pauses; leaving
 and returning to the port replays only if the row was retired and mounted again.
 
-### Motion that follows a scroll
+## Motion that follows a scroll
 
 A value that follows a scroller is a scroll-driven animation, CSS's own, not a `scroll` action
 that writes state (that runs a round trip behind the scroll):
@@ -7183,7 +7202,7 @@ item's menu is drawn by the desktop and closes at every pick.
 The web already keeps a menu open until a row hides it. macOS, tvOS and Windows close the
 menu at every pick, and it shows the new checks when it opens again.
 
-#### Ask Siri
+### Ask Siri
 
 On iOS 27, where the new Siri is available, UIKit adds its Ask Siri item to a
 context menu that a draggable node's own view opens, and Siri takes what the drag
@@ -7195,7 +7214,7 @@ removes it (LLP 1094.000 D4). The simulator never offers it: a drive shows it th
 with `prefer ask-siri available` under `--touch platform`, which presents UIKit's own
 menus.
 
-#### A lift's outline and ground
+### A lift's outline and ground
 
 On iOS and iPadOS, UIKit lifts a node in its own outline for a drag and for its context menu:
 its `border-radius`, else its `clip-path` cut to the node's box (on the node's own fill, or
@@ -7224,7 +7243,7 @@ A drag's `url` (`DataTransfer(url=…)`) must be a web link: it starts with `htt
 (write a space as `%20`). The runner refuses and journals (`drag: refused: …`) a `url`
 that is not one; the journal line gives the reason and not the URL.
 
-#### Tips
+### Tips
 
 `tip="<title>"` on an element is a tip that teaches it (LLP 1035.006.000), with
 `tipMessage` under the title and `tipImage` a symbol beside it (`symbol:<role>` or
@@ -7241,7 +7260,7 @@ A plan that binds `tip` links the `tips` capability (TipKit and SwiftUI on Apple
 driver's `state.tips` lists each tip's TipKit status, whether it shows and what it points
 at. Recipe: `tips`.
 
-#### Changing a grid's columns
+### Changing a grid's columns
 
 Pocket Lab groups frames into fixed-height rows keyed by row number. Give
 each cell its frame's stable id (`frame-0`, `frame-1`, …). Before changing
@@ -7279,7 +7298,7 @@ component Grid
             box id=`frame-${r * columns + c}` width=`${100 / columns}%` height=80
 ```
 
-#### A list inside a draggable sheet on iOS
+### A list inside a draggable sheet on iOS
 
 Put `heightDragFor` on the list and give its ancestor the named `id`. One
 contact expands the sheet, then scrolls the list. On the way down it takes
@@ -7315,7 +7334,7 @@ cutoff only approximates its flick decisions across release heights.
 UIKit's inset sheet and an unscaled in-page box can reach different heights
 on the same finger stroke.
 
-#### Swipe to reply
+### Swipe to reply
 
 An element takes one `swipe=action` and, beside it, exactly one of `swipe-follow`, a swipe
 the node follows, or `swipe-flick`, the platform's flick (below). `swipe-follow="right"`
@@ -7371,7 +7390,7 @@ gesture, and `clock settle` after it, so the spring back has ended when the scre
 Drive a node that follows with `drag`, not `swipe`, whose flick also carries it past 64
 points on iOS.
 
-#### A flick that puts the keys away
+### A flick that puts the keys away
 
 `swipe=action` with `swipe-flick="down"` is the platform's discrete swipe: nothing
 follows the finger, and the action runs once when iOS recognizes a quick flick down on the
@@ -7400,7 +7419,7 @@ the target and the viewport, which UIKit's recognizer reads. Without real touche
 refused, since nothing else reaches the recognizer. The reply says the touch was
 delivered, not that UIKit recognized it, so read the action's effect (the keyboard here).
 
-#### A confirmation
+### A confirmation
 
 "Remove book?" with a message, Cancel and a destructive Remove (React Native's
 `Alert.alert`) is a `dialog role="alertdialog"`: its `aria-label` is the
@@ -7657,6 +7676,8 @@ On the default test clock the window stays behind other apps and the
 Mac host does not activate the app. Omit the first tap when testing
 hidden launch.
 
+
+## Geometry reads and native extensions
 
 `frame(id)` and `measure("literal-id")` are action-only geometry reads returning
 `Geometry` (`x`, `y`, `width`, `height`, `provisional`, `unavailable`). Handle `unavailable` and `provisional`.
@@ -8089,6 +8110,8 @@ on `app.plan`. Reserved-source results are checked per field against the
 installed cohort (dropping or reordering fields is admitted, while reading a
 field or type absent from the installed binary is refused and requires a new
 binary).
+
+## Viewport, page lifecycle, and surfaces
 
 `exactViewport().displayMode` reads the current CSS display mode on the web.
 macOS, Windows and desktop Linux windows report `fullscreen` while the window
@@ -8549,7 +8572,7 @@ move a full stop (Markdown text keeps the layout direction). Because the Apple
 binary lists its languages, adding or dropping a table other than an app's only
 one is a new binary there; editing a translation still ships as an update.
 
-#### Folds on iOS
+### Folds on iOS
 
 `exactViewport().devicePosture` and the viewport segments are the web's
 ([foldables](recipes/foldables.md)). On the iOS 27.1 simulator UIKit moves an alert
@@ -9185,7 +9208,7 @@ the accepted generation it describes. The driver can connect layout to the
 original declaration, component call sites, and winning style attribute.
 Production artifacts do not need a development source map.
 
-### The driver's operations
+## The driver's operations
 
 The driver has ten operations: `tree`, `screenshot`, `tap`, `type`, `state`,
 `layout`, `logs`, `clock`, `prefer`, and `perf`. Variations are arguments, not new
@@ -9380,7 +9403,7 @@ again if nothing changed; `touch.dispatched` less `touch.ended` says how late
 the down was, and an app that blocks its main thread that long loses a
 person's tap too.
 
-#### Drags on iOS
+### Drags on iOS
 
 A wheel (`tap <scroller> wheel 0 300`) and, without `--touch platform`, a drag on
 the scroll or list it starts on (`tap <scroller> drag 0 -300`, past the screen
@@ -10403,7 +10426,7 @@ Call `preventDefault()` to reject a cancelable edit; composition events
 are noncancelable. See the [form controls](contract-grammar.md#form-controls-radio-inputevent-setselectionrange)
 section for host limits.
 
-### Text layout and typography
+## Text layout and typography
 
 Book typography is CSS's on every host. `text-align="justify"` fills all but
 a paragraph's last line. `text-indent` is a length (`text-indent="1.5em"`,
@@ -10786,7 +10809,7 @@ On tvOS, `text` and `all` leave their content unselected. `contain` is refused b
 name: no native host has it. These rows take literals
 or choices of literals, so unsupported runtime values cannot bypass the check.
 
-### Colours and type
+## Colours and type
 
 **Colours: say a role, not a value.** Leave a colour unsaid where you can (text,
 tint, page and sheet backgrounds, separators and controls are the platform's).
@@ -11309,7 +11332,7 @@ On Linux and Windows, ArrowUp and ArrowDown step the field as `stepUp()` and `st
 do, and typed, pasted or driven text keeps only what Chrome's number editor takes. On
 Android the field is the platform's number `EditText` instead.
 
-### Importing a shadcn or Tailwind theme
+## Importing a shadcn or Tailwind theme
 
 Before importing a shadcn or Tailwind stylesheet or copying a component's
 tokens, move any inline `theme` entries from `app.contract` to a `theme` block

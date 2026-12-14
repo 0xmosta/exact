@@ -1102,6 +1102,8 @@ writes beside the executable lists those types in `MimeType` and passes opened
 files or folders on its `Exec` line (`%U`). Once that entry is installed, the
 desktop offers the app for those types.
 
+## Widgets and intents
+
 Widget entries are top-level `app.json` `widgets` rows. For example:
 
 ```json
@@ -1486,6 +1488,8 @@ Kinds, families and gallery labels are binary compatibility inputs; views and pr
 are plan contents. A running host refuses a snapshot plan at decode, and a
 snapshot reader requires its exact kind. A widget also requires a refresh
 signature; an activity has named placements and no refresh source.
+
+## Live Activities, watchOS, and launch appearance
 
 Live Activities are top-level `app.json` `live_activities` rows:
 
@@ -1982,7 +1986,7 @@ the catalog as PNGs at 2x and 3x. The system service that draws launch screens k
 catalog it first read for an app until the service restarts, and finds a picture that
 catalog lacks as a file.
 
-### Store category, Game Mode and memory
+## Store category, Game Mode and memory
 
 `categories` in `app.json` is the W3C manifest's member, which the web manifest
 carries: what the app is, for a store or catalog to file it under. A value is
@@ -2394,7 +2398,7 @@ App Clips and extensions sign none. A bound package declaring
 and `ExactHostEvents` only where the grant is signed; a Mac build without a
 profile claims neither.
 
-### Web CI preparation
+## Web CI preparation
 
 For a website's `web-build` and `test web` on Linux, check out Exact at the path the
 app's `exact.mjs` uses and install Bun at the version in Exact's `package.json`.
@@ -4271,6 +4275,8 @@ Continuations are linked-native only and are refused across the Rust Wasm module
 seam (see `docs/recipes/web-rust-data.md` for portable `answer`/`parse` chains,
 streams, and `Store` invalidation on the web).
 
+## Hermes runtime limits and timers
+
 A Hermes data module has a 64 MiB heap limit by default. Terminal heap exhaustion
 fails its outstanding requests and tool invocations with
 `held more than the 64 MiB a data module's heap may hold`. The executor
@@ -4443,6 +4449,8 @@ value fails its type check and report failed resource/source dependencies that
 it read.
 ES2024's resizable `ArrayBuffer`, shared memory and the RegExp `v` flag are not
 in Hermes, so they are not in the library.
+
+## Data module storage and files
 
 The dispatcher receives storage as its fourth argument:
 `answer(source, args, store, storage)`. `store` remains the grant-checked secrets
@@ -4767,6 +4775,8 @@ fast-changing arguments (ledger F12, minesweeper F10).
 A response body sent with `Content-Encoding: gzip` or `br` arrives decoded on
 every host, as in a browser. Off Apple the request names both codings in
 `Accept-Encoding: gzip, br`.
+
+## Fetch timeouts, streams, and long polls
 
 A `fetch` waits as long as the platform lets it (URLSession's 60 seconds
 without data on Apple), holding an ordered source's lane meanwhile. Give it a
@@ -5305,7 +5315,7 @@ directory, returns `EBUSY`. After close, the database can be read, replaced,
 copied, renamed or removed like any other file. SQLite integer results are
 `bigint`: convert them to a Contract-compatible value before returning.
 
-### Sign in through the system browser (`openAuthSession`)
+## Sign in through the system browser (`openAuthSession`)
 
 On the web, a closed popup is not reported as cancelled: a provider's
 Cross-Origin-Opener-Policy can make an open popup appear closed too. The wait
@@ -5993,7 +6003,7 @@ entitlement and extension signed against device profiles, and a production
 build. `packages/push/test/checklist.md` is those checks; until they pass,
 nothing here is claimed for a device.
 
-### Work while the app is unseen (`@exact/background`)
+## Work while the app is unseen (`@exact/background`)
 
 `unregisterPeriodicSync` withdraws a tag ([recipe](recipes/background-work.md)). On
 Apple it also cancels the host's pending wake request for the tag, so iOS no longer
@@ -6587,7 +6597,7 @@ declaration, `playbackStateDeclared`); `artworkError` says why an artwork was
 not published. `tap <element> mediasession <action> [seconds]` calls the handler
 the platform would call (`delivery: "substituted"`).
 
-### Keep the screen awake
+## Keep the screen awake
 
 `wakelock="screen"` on any element keeps the display from dimming or locking
 for idleness while that element is mounted and displayed: neither it nor an
@@ -7023,7 +7033,7 @@ upload the original when it already fits. Under the agent it runs for real with
 is one call; a crop that misses the picture rejects with `code` `outside`
 (LLP 1133.019 D15).
 
-### A camera track's calibration
+## A camera track's calibration
 
 Calibration stays in a package. A package can read the camera behind an open
 `@exact/media-capture` video track; it needs no new core API and opens no second
@@ -7081,7 +7091,7 @@ with `reason="agent"`; bind the implementation to inspect a real camera.
 An empty array means unreported or unavailable, never zero distortion or a guessed
 calibration. Record the reference dimensions and camera identity with the matrix.
 
-#### Android
+### Android
 
 `VideoSource.camera` in [Tracks.kt](../host/android/canvas/src/main/java/dev/exact/canvas/Tracks.kt)
 is the bound CameraX `Camera`. The package's manifest names the same
@@ -7165,7 +7175,7 @@ capture-result metadata, camera identity and image transform; the available foca
 length list is not a per-frame measurement. Camera2's maximum-resolution pixel mode
 has separate calibration keys.
 
-#### iOS
+### iOS
 
 Attach an `AVCaptureVideoDataOutput` through
 [`ExactVideoSource.configure(stopped: true)`](../host/apple/modules/ExactPackage.swift).
@@ -7342,7 +7352,7 @@ not Android's five coefficients. For a clip, read the attachment on the same
 samples the recording package encodes, preserving timestamps and any image
 transform; this one-shot read is a camera-model snapshot, not a per-frame log.
 
-#### Verification
+### Verification
 
 The camera's [Apple suite](../packages/camera/test/apple.mjs) compiles this Swift
 file with the track hooks for macOS and iOS. Its calibration tests check that
@@ -7485,7 +7495,7 @@ when only `ean_13` is requested, it is 13 digits with a leading zero. An image
 with no codes succeeds with an empty list. Missing files, decode failures and
 platform errors use the same error names as text detection (LLP 1133.027).
 
-### Documents the person chose (`doc:`)
+## Documents the person chose (`doc:`)
 
 A file or folder the person picks (`showOpenFilePicker`, `showDirectoryPicker`,
 `showSaveFilePicker`), opens from the system at the app's `open-file` node,
@@ -8107,7 +8117,7 @@ ordinary paste editor receives no image from these PNG-only items. Preserving
 the PNG's colour information therefore does not guarantee a correct paste.
 Use untagged or sRGB PNG input when a bitmap fallback is needed.
 
-### Bake and deliver a TypeScript module
+## Bake and deliver a TypeScript module
 
 Build an app-local `app.ts` module and bake its Contract through the resulting
 Hermes bytecode with the compiler from the verified install-once bundle:
@@ -9067,7 +9077,7 @@ calls still answer in the commit of the input that asked, and the source need no
 Use worker placement when most of a source's calls are slow, or its slow work cannot be split
 off into a closure.
 
-### GPU device requirements
+## GPU device requirements
 
 A package declares `gpu.limits.required` and `gpu.limits.optional` as objects of
 WebGPU limit names to integer values in its main `exact.json`. It declares
