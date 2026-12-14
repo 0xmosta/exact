@@ -125,6 +125,7 @@ routes nav
   recipeOauth "/docs/recipes/oauth" render=build activate=idle
   recipeObserve "/docs/recipes/observe" render=build activate=idle
   recipeOverTheAirUpdates "/docs/recipes/over-the-air-updates" render=build activate=idle
+  recipePendingRequest "/docs/recipes/pending-request" render=build activate=idle
   recipePerformance "/docs/recipes/performance" render=build activate=idle
   recipePermissions "/docs/recipes/permissions" render=build activate=idle
   recipePersistedSetting "/docs/recipes/persisted-setting" render=build activate=idle
@@ -152,6 +153,7 @@ routes nav
   recipeSnapbackAuth "/docs/recipes/snapback-auth" render=build activate=idle
   recipeSnapbackTests "/docs/recipes/snapback-tests" render=build activate=idle
   recipeSocketTicket "/docs/recipes/socket-ticket" render=build activate=idle
+  recipeStatusPopover "/docs/recipes/status-popover" render=build activate=idle
   recipeStoreUpdate "/docs/recipes/store-update" render=build activate=idle
   recipeSupabase "/docs/recipes/supabase" render=build activate=idle
   recipeSuspendingFeed "/docs/recipes/suspending-feed" render=build activate=idle
