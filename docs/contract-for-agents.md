@@ -3085,6 +3085,15 @@ can take a second argument of type `GlobalShortcutEvent` with `id` and
 macOS delivers both events. Windows supports presses only. Linux currently
 has no global shortcut registration.
 
+On macOS a session whose window is hidden while another app has focus is still
+in the foreground, so a shortcut press can call `getUserMedia(audio=true)` from
+`@exact/media-capture` and pass the audio track to `@exact/speech-recognition`.
+A background wake cannot start either. A drive's `prefer visibility-state hidden` stands
+for the app leaving the foreground, refusing starts and aborting active
+recognition; to test this flow, hide the window itself. The
+[hold-to-dictate steps](../packages/global-shortcuts/README.md#hold-to-dictate-on-macos)
+cover the permissions, the track, the release and cleanup.
+
 On Windows a held chord fires once per press. `windows.repeat=true` on the resource
 (`globalShortcut(id="fade", keys="Control+Alt+F", windows.repeat=true)`) asks for a press
 for each keyboard repeat. The host keeps one registration for each chord,
