@@ -8810,6 +8810,154 @@ pass to `contract::rust`; the names are compiler metadata, outside the binary
 plan. Scoped names such as `Point__exact` become `PointExact`.
 `Value::Number`, `Value::str`, `Value::Bool` and `Value::list` are the rest.
 
+### Shared Rust model
+
+Each Mac window runs a session with its own source. The default source
+factory calls `Default` when it needs an instance. Baking, preloading and
+validation can also create sources. Keep construction cheap and free of
+side effects. A resource can be asked at bake or during boot, before the
+host supplies storage.
+
+For a live source the [Mac host](../host/apple/src/activation.rs) calls
+`configure_storage(data, cache, temporary)` when it has directories, then
+`activate` after first pixel. Record paths in configuration. Use the app's
+own `app_id` and the supplied roots exactly as given. A native CLI drive can
+use scratch storage and an authored test starts fresh. A fallback to
+`HOME` could read a person's real settings during either run.
+
+Here `resource setting = enabled() as shape bool` starts with a placeholder.
+The source reports `ready() == false` until activation so the runner asks
+again then. With no roots it answers false and starts no service. A write
+that needs storage should return `DataError::Unavailable` in that case.
+
+The sessions share an in-memory model only while their roots match in the
+same process. Call `Model::set` when a service or a committed edit changes
+the setting. Each answer observes the topic. Each source keeps its own
+replaceable wake handle, so installing one window's listener leaves the
+others intact.
+
+```rust
+use exact_runner::{Answer, Changed, DataError, DataSource, Store, Value};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, LazyLock, Mutex, Weak},
+};
+
+type Roots = [PathBuf; 3];
+type Listener = Mutex<Changed>;
+static MODELS: LazyLock<Mutex<HashMap<Roots, Weak<Model>>>> = LazyLock::new(Mutex::default);
+
+#[derive(Default)]
+struct Model {
+    enabled: Mutex<bool>,
+    readers: Mutex<Vec<Weak<Listener>>>,
+}
+
+impl Model {
+    fn set(&self, value: bool) {
+        *self.enabled.lock().unwrap() = value;
+        let mut listeners = vec![];
+        self.readers.lock().unwrap().retain(|weak| {
+            let Some(reader) = weak.upgrade() else {
+                return false;
+            };
+            listeners.push(reader.lock().unwrap().clone());
+            true
+        });
+        for changed in listeners {
+            changed.topic("settings");
+        }
+    }
+}
+
+#[derive(Default)]
+struct Source {
+    active: bool,
+    roots: Option<Roots>,
+    model: Option<Arc<Model>>,
+    listener: Arc<Listener>,
+}
+
+impl DataSource for Source {
+    fn configure_storage(
+        &mut self,
+        data: PathBuf,
+        cache: PathBuf,
+        tmp: PathBuf,
+    ) -> Result<(), DataError> {
+        self.roots = Some([data, cache, tmp]);
+        Ok(())
+    }
+
+    fn changes(&mut self, changed: Changed) {
+        *self.listener.lock().unwrap() = changed;
+    }
+
+    fn activate(&mut self) -> Result<(), DataError> {
+        self.active = true;
+        let Some(roots) = self.roots.take() else {
+            return Ok(());
+        };
+        let mut models = MODELS.lock().unwrap();
+        models.retain(|_, m| m.strong_count() > 0);
+        let entry = models.entry(roots).or_default();
+        let model = entry.upgrade().unwrap_or_else(|| {
+            let model = Arc::new(Model::default());
+            *entry = Arc::downgrade(&model);
+            model
+        });
+        let mut readers = model.readers.lock().unwrap();
+        readers.retain(|r| r.strong_count() > 0);
+        readers.push(Arc::downgrade(&self.listener));
+        drop(readers);
+        self.model = Some(model);
+        Ok(())
+    }
+
+    fn ready(&self) -> bool {
+        self.active
+    }
+
+    fn app_id(&self) -> &str {
+        "com.example.settings"
+    }
+
+    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(name.into()))
+    }
+
+    fn answer(
+        &mut self,
+        store: &mut Store,
+        name: &str,
+        args: &[Value],
+    ) -> Result<Answer, DataError> {
+        if name != "enabled" {
+            return self.query(name, args).map(Answer::Now);
+        }
+        store.observe_topic("settings");
+        let enabled = self
+            .model
+            .as_ref()
+            .is_some_and(|m| *m.enabled.lock().unwrap());
+        Ok(Answer::Now(Value::Bool(enabled)))
+    }
+}
+```
+
+The model copies the handles and releases its locks before waking readers.
+Dropping a source releases its listener. The next edit or attachment prunes
+dead entries. Closing Settings leaves the main window's model alive, so
+reopening Settings reads the current value immediately.
+
+For a long-running service, put a `OnceLock<Worker>` on `Model`. After
+releasing the models lock in `activate`, call `get_or_init` to start the
+worker once per live model. Give the worker a `Weak<Model>` and upgrade it
+only while publishing a change. Cancel the work when the model drops.
+Keep file I/O off the activation thread. If the setting must survive the
+last window, persist it separately in the supplied data directory.
+
 ### Slow answers
 
 A Rust source's `answer` and `parse` (and their `_for` forms; a mutation's `send` is an
