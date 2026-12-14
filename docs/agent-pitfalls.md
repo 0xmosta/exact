@@ -772,14 +772,14 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   first op, or `prefer prefers-color-scheme dark` before a test's first
   observation. A later `prefer prefers-color-scheme light` switches back.
   (LLP 1116.002 D1.)
-- **A card is white on a white page in light mode.** Cause:
-  `-exact-secondary-grouped-background` (white in light) on a plain page (white), as
-  start-here once suggested; two round-5 apps' cards vanished so. Fix: surfaces in
-  pairs. A card on a plain page is `-exact-secondary-background` (light grey, dark
-  grey); on a `-exact-grouped-background` page (light grey, black) it is
-  `-exact-secondary-grouped-background` (white, dark grey); a surface inside a card is
-  the tertiary role of its pair (`-exact-tertiary-background`,
-  `-exact-tertiary-grouped-background`). (LLP 1116.003 D3.3.)
+- **A card disappears on a white page.** In light mode on iOS and the web,
+  `-exact-secondary-grouped-background` is white. Use `-exact-secondary-background`
+  on a plain page and `-exact-secondary-grouped-background` on a
+  `-exact-grouped-background` page. For a surface inside the card, use the
+  matching `-exact-tertiary-background` or `-exact-tertiary-grouped-background`.
+  On the Mac, both card roles use AppKit's under-page grey. For a lighter inset
+  surface, set the card's `background-color` to a custom token with light and
+  dark variants. (LLP 1116.003 D3.3.)
 - **The agent's screenshots and tree don't show the native bars.** Under
   `scripts/agent.mjs` the navigation bar, tab bar, `UIMenu`s and header search are
   not presented; the authored header, tablist and popover paint instead, by default.
