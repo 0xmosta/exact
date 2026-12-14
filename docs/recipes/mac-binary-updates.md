@@ -35,9 +35,9 @@ assets and Rust modules. To update Swift or the host, link [Sparkle](https://spa
    let exactModule: ExactModule.Type = Updates.self
    ```
 
-3. **The menu item.** `updateState()` starts Sparkle at launch. This Mac-only
-   button puts the command under About and stays out of the page's Tab order.
-   Hiding the button also removes the menu item (LLP 1021).
+3. **The menu item.** `updateState()` starts Sparkle at launch. The button
+   adds a command under About and stays out of the page's Tab order.
+   Hiding it removes the menu item (LLP 1021).
 
    ```contract
    shape Updates
@@ -49,8 +49,9 @@ assets and Rust modules. To update Swift or the host, link [Sparkle](https://spa
      action checkForUpdates
        send checked = checkForUpdates()
      view
-       if updates.available
-         button aria-label="Check for Updates…" -exact-menu="about" appearance="none" tabindex=-1 position="absolute" width=1 height=1 padding=0 pointer-events="none" press=checkForUpdates
+       column position="absolute" pointer-events="none"
+         if updates.available
+           button aria-label="Check for Updates…" -exact-menu="about" appearance="none" tabindex=-1 width=1 height=1 padding=0 press=checkForUpdates
    ```
 
    In `app.ts`'s `sources`:
