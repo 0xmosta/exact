@@ -3050,6 +3050,13 @@ offers to open the app.
   (Chrome 157 with `--enable-features=WebMCP`: none at
   `http://10.0.0.4:<port>`). To try a LAN host, serve it over HTTPS or
   start Chrome with `--unsafely-treat-insecure-origin-as-secure=<origin>`.
+- The web build writes each web-door tool's registration as a literal
+  `registerTool({ name, title, description, inputSchema, outputSchema,
+  annotations, execute }, { signal })` call on `document.modelContext`, in
+  its own `webmcp-<hash>.js` script. Every page except a rendered
+  `activate=interaction` page links it via `<link rel="modulepreload">`, so
+  a scanner that reads the page's scripts without running them finds every
+  tool's schemas and annotations there.
 
 An app may also declare its own `AppIntent` in `modules/apple/*.swift` or a module's
 `apple/launch/*.swift`. Apple builds extract those modules' constants and combine their
