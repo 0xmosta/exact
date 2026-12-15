@@ -572,12 +572,13 @@ final class ContextMenuIOSTests: XCTestCase {
         var pressed: [String] = []
         let press = session.presenter.onPress
         session.presenter.onPress = { [weak presenter = session.presenter] id in pressed.append(presenter?.views[id]?.props["testId"] ?? "?"); press?(id) }
-        _ = try XCTUnwrap(host.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero))
+        // UIKit holds the configuration from the press until its menu ends; one it lets go unshown ends its record (`trackConfiguration`)
+        let pressing = try XCTUnwrap(host.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero))
         let menu = try XCTUnwrap(host.menu(try XCTUnwrap(host.open)))
         let bump = try XCTUnwrap(menu.children.flatMap { ($0 as? UIMenu)?.children ?? [$0] }.first as? UIAction)
         UIButton().sendAction(bump)
         XCTAssertEqual(pressed, ["peek-bump"])
-        host.contextMenuInteraction(interaction, willEndFor: try XCTUnwrap(host.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)), animator: nil)
+        host.contextMenuInteraction(interaction, willEndFor: pressing, animator: nil)
 
         // A preview whose press stays on this screen dismisses.
         session.presenter.onPress = { _ in }
