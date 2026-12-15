@@ -7246,6 +7246,27 @@ mode) where it has none; `-exact-lift-background` sets it, `transparent` for non
 testing and accessibility don't change, and other hosts draw no platter. The compiler refuses
 both inside a grouped list's section and on an inline run (LLP 1094.000 D4, LLP 1077 D20).
 
+`-exact-lift-shape="painted"` lifts a node in the outline of what it and what it holds draw, for
+a node that draws nothing around its parts: a chat balloon whose body and tail are boxes of
+their own lifts as the two together, not as its rectangle. Fills, borders, shapes, pictures,
+text, videos, materials and glass each add their own outline, with their corners as drawn,
+`clip-path` and transforms; text and pictures add their whole boxes, and a border its whole box.
+A parent's clip or mask cuts what it holds. Keep the parts inside the node's own box, as the
+outer box's `padding-bottom` does for the tail below, since UIKit's copy is not known to show
+what lies past it; a box that `-exact-safe-area-extend` mirrors past its border box adds no fill
+or picture of its own. The ground is the one a node with no fill lifts on, UIKit's in the menu
+and clear in the drag, so text or a picture outside any fill lifts on UIKit's ground (white, or
+black in dark mode) in the menu; the node's own fill draws in its own shape. UIKit shows the
+view's rectangle on that ground for the first frames of a lift whose outline is not one rounded
+rectangle; `-exact-lift-background="transparent"` avoids both. A `box-shadow` does not lift.
+
+```
+box position="relative" padding-bottom=6 margin-bottom=-6 -exact-lift-shape="painted" contextmenu=aim contextPopover="message-menu"
+  box position="absolute" left=0 bottom=0 width=24 height=28 background-color="#e9e9eb" clip-path="polygon(0 0, 100% 0, 0 100%)" scale="-1 1"
+  box border-radius=18 padding="8px 14px" background-color="#e9e9eb"
+    text body
+```
+
 A drag's `url` (`DataTransfer(url=…)`) must be a web link: it starts with `http://` or
 `https://` (in any letter case), has a host, and holds no space or control character
 (write a space as `%20`). The runner refuses and journals (`drag: refused: …`) a `url`

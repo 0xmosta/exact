@@ -24,6 +24,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var paintGhost = false
     /// The box is `draw(_:)`'s to paint: Core Animation cannot say it (`applyBoxLayer`).
     var boxDrawn = false
+    /// Whether the box has paint, a fill, a background image or gradient, or a border, wherever `applyBoxLayer` puts it:
+    /// on the layer, drawn, or on a layout transition's surface. The Mac host's counts no border.
+    var hasBoxPaint = false
     /// The key is set and paints the whole paragraph (not a band of it).
     private(set) var textRasterWhole = false
     var textRasterReady = false { didSet { if oldValue != textRasterReady { presenter?.noteOwedText(self) } } }

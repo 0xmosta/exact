@@ -16,6 +16,8 @@
 import UIKit
 
 final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditMenuInteractionDelegate {
+    /// A `painted` lift's fill loan, on the configuration UIKit holds (`FillLoan`)
+    private static var fillLoanKey: UInt8 = 0
     private weak var presenter: Presenter?
     weak var menus: MenuHost?
     private var projected: [ObjectIdentifier: UIContextMenuInteraction] = [:]
@@ -640,6 +642,14 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         }
         // A painted list's row shows its press's ground inside it while UIKit's preview stands in for it
         if shown === source { presenter?.rowCells.lifting(source) }
+        // A `painted` lift's copy draws the node's own fill in its shape (`NodeView.lendFill`), under a loan its
+        // configuration holds, which UIKit holds until its return is done; a row that lifts as its cell keeps its fill
+        // to ground the cell
+        if shown === source, presenter?.rowCells.liftCell(of: source) == nil,
+           let configuration = owner.configuration, objc_getAssociatedObject(configuration, &Self.fillLoanKey) == nil,
+           let loan = LiftTarget.lendFill(forLifting: source) {
+            objc_setAssociatedObject(configuration, &Self.fillLoanKey, loan, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
         let parameters = liftParameters(of: shown, source: source)
         // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
         // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
@@ -1385,6 +1395,9 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
         track(animator)
+        // Its lift's fill loan goes as the return is done, should UIKit hold the configuration longer
+        let returned = { objc_setAssociatedObject(configuration, &Self.fillLoanKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        if let animator { animator.addCompletion(returned) } else { returned() }
         // Its lift answers UIKit's return until the end's animation completes
         if let lift = lift(for: configuration) {
             let key = ObjectIdentifier(configuration)

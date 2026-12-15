@@ -20,6 +20,8 @@ enum DragItems {
         /// For an item added to a drag in flight (`itemsForAddingTo`): the `DragSources` that added it, and the touch's point line
         weak var addedBy: DragSources?
         var addedLine: String?
+        /// Its `painted` lift's hold on the node's fill (`LiftTarget.lendFill(forLifting:)`), which goes with the item
+        var fillLoan: FillLoan?
         init(_ view: NodeView, snapshot: OwnDrag.LiftedItem?) {
             id = view.id
             incarnation = view.incarnation
