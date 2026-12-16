@@ -4232,8 +4232,9 @@ graphical host draws PNG, JPEG, GIF and WebP. Apple also draws HEIF and AVIF thr
 ImageIO; Android draws HEIF (Android 10, API 29, and later) and AVIF (Android 12, API 31,
 and later) through Android's platform decoder (`AImageDecoder` on API 30+, `ImageDecoder`
 on API 29), which supplies natural dimensions, orientation, scaling and primary-item
-selection; Windows also draws BMP and ICO; Linux and Windows do not decode HEIF or AVIF. Apple
-and Linux also draw SVG images, with scripts, external references and animation dropped.
+selection. Windows also draws BMP and ICO. It draws HEIF and AVIF when the installed
+Windows Imaging Component codecs can decode the image. Linux does not decode HEIF or
+AVIF. Apple and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
 a dropped construct warns at the source; a refused file fails a build that ships a native
 target. Editing or creating a named file rebuilds the plan. Raster bytes keep their format
