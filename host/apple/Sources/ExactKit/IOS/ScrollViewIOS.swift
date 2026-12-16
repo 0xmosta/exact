@@ -713,6 +713,9 @@ package class ScrollView: UIScrollView, SafeIndicators {
         if CanvasInputs.owns(hit) { return false }
         // Touch-action governs a pan's initial direction, not its reversal.
         if !(hit ?? self).touchActionAllowsPan(direction, through: { $0 === self }) { return false }
+        #if os(iOS)
+        if abs(direction.x) > abs(direction.y), scrollingNode?.presenter?.swipeActions.openSwipe(in: self, at: start) == true { return false }
+        #endif
         return !chain || !handsOff(direction)
     }
     #if os(iOS)
