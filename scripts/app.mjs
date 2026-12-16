@@ -1337,7 +1337,7 @@ export function buildBake(app, platform, target, options = {}) {
     // bundling its whole dependency graph into a 700 MB archive nobody reads. The archive the
     // app links is asked for here, where it is built to be launched.
     const archive=apple&&pkg.id===graph.root.id, at=graph.workspaces.get(pkg.id)??(gpuPackage(pkg)?gpuView(app):app);
-    const whole=wholeProgram(kind,options.profile??'release');
+    const whole=wholeProgram(kind,options.profile??'release',env);
     const args=[archive?'rustc':options.check?'check':'build',...(archive?['--crate-type','staticlib']:[]),...cargoReproducibilityFlags(at),...injectedProfiles(at),...whole,...(sized||watch?WEB_STD:[]),...(target==='wasm32-unknown-unknown'?wasmRemapFlags(at,sized?WEB_TOOLCHAIN:null,!at.manifest?.game&&usesWasmGetrandom(graph.metadata,pkg.id)?['--cfg','getrandom_backend="custom"']:[]):[]),'-p',pkg.name,'--target',target,'--profile',profile,...(['linux','windows'].includes(kind)&&pkg.id===graph.root.id?['--bin',unit.name]:['--lib']),...(gpuPackage(pkg)?['--config',`profile.${profile}.strip=false`]:[]),'--message-format=json-render-diagnostics'];
     const outputs = buildOutputs(app,graph,env);
     if (archive && app.generated) generatedInputs = inputProducts([pkg.manifest_path, ...pkg.targets.map(t => t.src_path), ...generatedPin(app.dir)], app.workspace, outputs); // a generated workspace's host crate and the generated pin beside app.json, which this build may have written after its start, are bound by their bytes before Cargo reads them

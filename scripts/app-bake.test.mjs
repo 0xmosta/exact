@@ -766,10 +766,15 @@ test('E11 partial bakes select only their graph and production retains GPU bindi
   assert.equal(bindGpuProduct('release','development'),true);
 });
 
-test('production native bakes for Apple and Android link with fat LTO; developer builds and other hosts keep the profile', async () => {
+test('production Apple and Android bakes default to fat LTO and honor Cargo’s explicit choice', async () => {
   const {wholeProgram} = await import('./app.mjs');
   const fat = ['--config', 'profile.release.lto="fat"'];
-  for (const kind of ['apple', 'ios', 'macos', 'tvos', 'android']) assert.deepEqual(wholeProgram(kind, 'release'), fat, kind);
+  for (const kind of ['apple', 'ios', 'macos', 'tvos', 'android']) {
+    assert.deepEqual(wholeProgram(kind, 'release', {}), fat, kind);
+    for (const lto of ['false', 'off', 'thin']) {
+      assert.deepEqual(wholeProgram(kind, 'release', { CARGO_PROFILE_RELEASE_LTO: lto }), [], `${kind} with ${lto}`);
+    }
+  }
   for (const [kind, profile] of [['android', 'host-dev'], ['ios', 'host-dev'], ['android', 'size'], ['linux', 'release'], ['windows', 'release'], ['web', 'web']])
     assert.deepEqual(wholeProgram(kind, profile), [], `${kind} at ${profile}`);
 });
