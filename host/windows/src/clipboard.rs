@@ -140,7 +140,7 @@ impl Item {
         if let Some(image) = &self.image {
             types.push("image/png");
             platform_types.push("PNG");
-            if image.dib.is_some() {
+            if image.bitmap_rgba.is_some() {
                 platform_types.push("CF_DIBV5");
             }
         }
