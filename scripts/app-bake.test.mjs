@@ -334,6 +334,15 @@ test('runner-owned sources never warn that native app code is retained', () => {
   }
 });
 
+test('a bundle needs an installed declaration for every outgoing scheme', () => {
+  const candidate = { binary: { sha256: 'app' }, graph: { artifacts: [{ name: 'app.plan', requires: { openUrlSchemes: ['editor'] } }] } };
+  const check = (capabilities) => classifyArtifacts(candidate, { binary: 'app', sources: {}, compat: { inputs: { capabilities } } });
+  const missing = check({ urlSchemes: ['editor'] });
+  assert.equal(missing.bundle, false);
+  assert.deepEqual(missing.needsBinary, ['app.plan: openUrlSchemes.editor (not declared by the installed binary)']);
+  assert.equal(check({ openUrlSchemes: ['editor', 'other'] }).bundle, true);
+});
+
 // Opt in because this exercises three real Cargo bakes, not a mocked driver.
 test.skipIf(!process.env.EXACT_ASSET_BAKE_TEST)('creating optional asset roots rebakes once and then stays fresh', async () => {
   const { buildBake, readManifest } = await import('./app.mjs');
