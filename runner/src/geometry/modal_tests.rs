@@ -143,6 +143,22 @@ fn a_modal_dialog_blocks_the_uncovered_page() {
 }
 
 #[test]
+fn a_native_dialog_without_layout_is_shown_only_while_open() {
+    let mut r = fixture("", "");
+    let view = view_of(r.kernel(), "lower").unwrap();
+    r.top_layer_frames(&[(view, [0.0; 4], None)], Some(0));
+    read(&mut r, 20.0, 20.0, "none", &[], &["lower"]);
+    r.top_layer_frames(&[], None);
+    read(&mut r, 20.0, 20.0, "page", &["page"], &["page"]);
+    for hidden in ["inert=true", r#"display="none""#] {
+        let mut r = fixture("", hidden);
+        let view = view_of(r.kernel(), "upper").unwrap();
+        r.top_layer_frames(&[(view, [0.0; 4], None)], Some(0));
+        read(&mut r, 20.0, 20.0, "none", &[], &[]);
+    }
+}
+
+#[test]
 fn only_the_front_modal_dialog_is_reachable() {
     let mut r = fixture("", "");
     open(&mut r, &["lower", "upper"]);
