@@ -1,15 +1,8 @@
 use super::*;
-use crate::{DataError, DataSource, Runner};
+use crate::Runner;
 use exact_kernel::Offer;
 
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
-
-fn fixture(parent: &str, dialog: &str) -> Runner<NoData> {
+fn fixture(parent: &str, dialog: &str) -> Runner<()> {
     let source = format!(
         r#"component App
   state point = "unset"
@@ -35,7 +28,7 @@ fn fixture(parent: &str, dialog: &str) -> Runner<NoData> {
     );
     let mut r = Runner::boot(
         contract::compile(&source).unwrap(),
-        NoData,
+        (),
         Kernel::with_monospace(),
         Default::default(),
         "/",
@@ -78,7 +71,7 @@ fn structural_reads_mark_only_the_first_candidate_even_when_all_are_refused() {
     }
 }
 
-fn open(r: &mut Runner<NoData>, names: &[&str]) {
+fn open(r: &mut Runner<()>, names: &[&str]) {
     let mut frames = Vec::with_capacity(names.len());
     let mut opened = std::collections::HashSet::new();
     for name in names {
@@ -99,7 +92,7 @@ fn open(r: &mut Runner<NoData>, names: &[&str]) {
     r.top_layer_frames(&frames, None);
 }
 
-fn measure_dialogs(r: &mut Runner<NoData>, opened: &std::collections::HashSet<ViewId>) {
+fn measure_dialogs(r: &mut Runner<()>, opened: &std::collections::HashSet<ViewId>) {
     let mut changed = false;
     for name in ["lower", "upper"] {
         if let Some(view) = view_of(r.kernel(), name) {
@@ -114,7 +107,7 @@ fn measure_dialogs(r: &mut Runner<NoData>, opened: &std::collections::HashSet<Vi
     }
 }
 
-fn read(r: &mut Runner<NoData>, x: f64, y: f64, point: &str, points: &[&str], matches: &[&str]) {
+fn read(r: &mut Runner<()>, x: f64, y: f64, point: &str, points: &[&str], matches: &[&str]) {
     r.act("read", vec![Value::Number(x), Value::Number(y)])
         .unwrap();
     assert_eq!(
@@ -335,7 +328,7 @@ fn selectors_reach_modal_descendants_under_an_inert_ancestor() {
 
 #[test]
 fn a_top_layer_clip_bounds_reads_without_rescaling_descendants() {
-    fn present(r: &mut Runner<NoData>, frames: &[TopLayerFrame], modal: Option<usize>) -> Scrolled {
+    fn present(r: &mut Runner<()>, frames: &[TopLayerFrame], modal: Option<usize>) -> Scrolled {
         measure_dialogs(r, &frames.iter().map(|(view, ..)| *view).collect());
         r.top_layer_frames(frames, modal);
         let mut scrolled = Scrolled::default();
@@ -488,7 +481,7 @@ fn a_native_content_viewport_scrolls_the_root_without_moving_its_clip() {
 "#;
     let mut r = Runner::boot(
         contract::compile(source).unwrap(),
-        NoData,
+        (),
         Kernel::with_monospace(),
         Default::default(),
         "/",
