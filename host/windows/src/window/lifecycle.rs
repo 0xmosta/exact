@@ -315,10 +315,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
         self.caret.clear();
         self.tooltip.clear();
-        self.tell_page(|page| {
-            page.hidden = true;
-            page.persisted = true;
-        });
+        self.tell_page(|page| page.set_window_persisted(true));
         self.surface = None;
         if let Some(p) = &mut self.presenter {
             p.set_window_active(false);
@@ -366,12 +363,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
             // A page put away comes back (`pageshow` with `persisted`); a
             // hidden launch's window shows for the first time, no restore.
-            self.tell_page(|page| {
-                page.hidden = false;
-                if std::mem::take(&mut page.persisted) {
-                    page.restores = page.restores.wrapping_add(1);
-                }
-            });
+            self.tell_page(|page| page.set_window_persisted(false));
             if let Some(p) = &mut self.presenter {
                 p.repaint();
             }

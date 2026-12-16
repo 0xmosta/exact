@@ -266,7 +266,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     let windowed_agent = config.agent && std::env::var("EXACT_DISPLAY").as_deref() == Ok("window");
     if DEVELOPMENT && !config.windowed() && !windowed_agent {
         crate::displays::install_headless();
-        return crate::clipboard::run_headless::<D>(&mut config, started);
+        return crate::clipboard::run_headless::<D>(&mut config, started, opening.keep_running);
     }
     // A live window marks the person's acts; a measured run's window is a test's
     if !windowed_agent

@@ -345,6 +345,7 @@ pub struct Presenter<D: DataSource> {
     window_fullscreen: Option<commands::WindowFullscreen>,
     window_bounds: Option<commands::WindowBoundsSetter>,
     window_aspect_ratio: Option<commands::WindowAspectRatioSetter>,
+    pub(crate) headless_keep_running: bool,
     headless_aspect_ratio: Option<f64>,
     /// The desktop portal's answers to document pickers (`portal.rs`).
     pub(crate) portal: crate::portal::Inbox,
@@ -756,6 +757,7 @@ impl<D: DataSource> Presenter<D> {
             window_fullscreen: None,
             window_bounds: None,
             window_aspect_ratio: None,
+            headless_keep_running: false,
             headless_aspect_ratio: None,
             portal: Default::default(),
             held: 0,
