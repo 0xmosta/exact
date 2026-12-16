@@ -3,7 +3,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { captureWebProducts, cargoContractReads, changedContractReads, containsPath, contractReadReceipt, firstSegmentUnder, loopWebDist, privateNativeBuild, privateWebBuild, siteSourceMap, WEB_OUTPUT_MARK, webOutputRefusal } from './web-build.mjs';
 import { appleArtifacts } from '../host/apple/build.mjs';
@@ -773,8 +773,7 @@ test.each([
   [['--release'], 'development', false, 'development', true, true],
   [['--release'], undefined, true, 'production', false, false],
 ])('Windows packaging selects executable, CRT runtime, web view and trust for %j (trust=%p, staticCrt=%p)', async (args, trust, staticCrt, expected, expectsRuntime, expectsWeb) => {
-  const { copyFileSync } = await import('node:fs');
-  const { assertNoVcRuntimeImports, carriesWebView, readPackagedProducts, removeStalePackagedDlls, windowsRuntime, writeAtomic, writePackagedCompat, writePackagedReceipt } = await import('../host/windows/build.mjs');
+  const { captureWindowsProducts, carriesWebView, readPackagedProducts, removeStalePackagedDlls, windowsRuntime, writePackagedCompat, writePackagedReceipt } = await import('../host/windows/build.mjs');
   const { windowsBuild } = await import('./agent-build.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/windows/build.mjs'), 'utf8');
   const start = source.indexOf('if (import.meta.main) {') + 'if (import.meta.main) {'.length;
@@ -813,8 +812,8 @@ test.each([
     const webPath = resolve(dir, 'exact_web.dll'), webSha = createHash('sha256').update('web view').digest('hex');
     const env = { process: { platform: 'win32', argv: [], env: { ...build.env, EXACT_UPDATE_TRUST: trust } }, guardFlags: () => args, resolveApp: () => app, noWindowsHost: () => null, prepareShaders() {},
       bakeTarget: () => 'x86_64-pc-windows-msvc', prepareWindowsIcon: () => '', resolve, tmpdir, mkdirSync, realpathSync: p => p, developmentBuildEnv: () => build.env,
-      copyFileSync, readFileSync, writeFileSync, createHash, windowsFile: (_app, path) => path.endsWith('.exe') ? 'fixture.exe' : basename(path), closeOpened() {}, packageStaticTrees() {}, copyShaders() {},
-      awaitBuildOutput: () => () => {}, readPackagedProducts, assertNoVcRuntimeImports, writeAtomic,
+      createHash, packageStaticTrees() {}, copyShaders() {},
+      awaitBuildOutput: () => () => {}, readPackagedProducts, captureWindowsProducts,
       windowsRuntime: target => { runtimeCalls++; return windowsRuntime(target, { VCToolsRedistDir: redist }); },
       removeStalePackagedDlls: (out, prev, kept, opts) => removeStalePackagedDlls(out, prev, kept, { ...opts, warn: line => warnings.push(line) }),
       writePackagedCompat, writePackagedReceipt, unclaimedNote: () => null, console: { log() {}, error(line) { warnings.push(line); } },
