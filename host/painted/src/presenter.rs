@@ -1477,4 +1477,4 @@ fn attached(kernel: &exact_kernel::Kernel, id: ViewId) -> bool {
 }
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
