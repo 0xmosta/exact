@@ -2,15 +2,17 @@
 // on this Mac, a test class to an `xctest` process; on a simulator, the
 // `.xctestrun` xcodebuild wrote, without the Thread Performance Checker.
 import { spawn, spawnSync } from './toolchain.mjs';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { availableParallelism, homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { armArgs, armKey, armOutput, contentStamp, evictArms } from './arms.mjs';
 import { appleAssets, appleAssetCatalogInventory, rasterIconAssets, iosAssets, plistFile } from './assets.mjs';
 import { simulators } from './devices.mjs';
 import { appleRustLinkArgs, appleXcodeLinkSetting } from './link.mjs';
 import { encodePng } from '../../scripts/png.mjs';
 
 const read = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...opts });
+export const canvasGpuClass = 'Canvas2DGpuStressTests';
 /** The device set xcodebuild makes the simulator clones for parallel test runners in. */
 const TESTING_DEVICES = resolve(homedir(), 'Library/Developer/XCTestDevices');
 
@@ -44,8 +46,33 @@ export async function packageRegistrationFixture(root, dir, sdk, triple, runAppl
 /** Build the optional test arm dylibs and registration fixture into `armDir` and name them in `env`. */
 export async function buildTestArms({ root, pkg, armDir, ios, triple, only, env, appleFrameSources, runApple }) {
   const sdk = ios ? 'iphonesimulator' : 'macosx';
-  const arm = (name, sources, frameworks, out = resolve(armDir, `lib${name}.dylib`)) => (runApple('xcrun', ['--sdk', sdk, 'swiftc', '-parse-as-library', '-emit-library', '-O', '-module-name', name,
-    '-module-cache-path', resolve(armDir, 'cache'), ...sources, ...frameworks.flatMap(f => ['-framework', f]), '-target', triple, '-o', out]), out);
+  const compiler = read('xcrun', ['--sdk', sdk, 'swiftc', '--version']);
+  const sdkBuild = read('xcrun', ['--sdk', sdk, '--show-sdk-build-version']);
+  const arm = (name, sources, frameworks) => {
+    const out = resolve(armDir, `lib${name}.dylib`);
+    const args = armArgs(['--sdk', sdk, 'swiftc', '-parse-as-library', '-emit-library', '-O', '-module-name', name,
+      '-module-cache-path', resolve(armDir, 'cache'), ...sources, ...frameworks.flatMap(f => ['-framework', f]), '-target', triple], out);
+    if ([compiler, sdkBuild].some(r => r.status !== 0 || !r.stdout.trim())) {
+      runApple('xcrun', [...args, '-o', out]);
+      return out;
+    }
+    // The absolute inputs include the MIDI bridging header. Flags and the selected target are in args.
+    const key = () => armKey(args, contentStamp(sources.filter(isAbsolute)), compiler.stdout, sdkBuild.stdout);
+    const stamp = key(), cached = resolve(armDir, `${stamp}-${basename(out)}`);
+    if (existsSync(cached)) {
+      const now = new Date();
+      utimesSync(cached, now, now);
+      return cached;
+    }
+    const built = armOutput(armDir, stamp, out);
+    try {
+      runApple('xcrun', [...args, '-o', built]);
+      if (key() !== stamp) throw new Error(`${name} changed during compilation. Run the tests again.`);
+      renameSync(built, cached);
+      evictArms(armDir, basename(out));
+    } finally { rmSync(dirname(built), { recursive: true, force: true }); }
+    return cached;
+  };
   const named = ios ? 'TEST_RUNNER_' : '';
   if (!only || ['PackageRegistrationsTests', 'PackageContextTests', 'ModuleAssetTests', 'TabLifetimeEdgeIOSTests'].some(c => only.includes(c))) env[`${named}EXACT_PACKAGE_REGISTRATION_MODULE`] = await packageRegistrationFixture(root, resolve(armDir, 'registration'), sdk, triple, runApple);
   env[`${named}EXACT_WIDGET_RELOAD_TEST`] = arm('WidgetReloadTest', [resolve(pkg, 'tests/ExactKitTests/WidgetContainerTests.swift'), '-D', 'EXACT_TEST_WIDGET_RELOAD'], ['Foundation']);
@@ -703,7 +730,7 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null, native
     const named = [...source.matchAll(/class (\w+)\s*:\s*XCTestCase/g)].map(([, name]) => `ExactKitTests.${name}`);
     for (const name of named) if (tracksMenu.test(source)) solo.add(name); else if (macWide.test(source)) shared.add(name);
   }
-  const gpuClass = 'ExactKitTests.Canvas2DGpuStressTests';
+  const gpuClass = `ExactKitTests.${canvasGpuClass}`;
   shared.delete(gpuClass);
   const others = classes.filter(c => c !== menuAdapterClass);
   const groups = [others.filter(c => shared.has(c)), ...others.filter(c => !shared.has(c) && !solo.has(c)).map(c => [c])].filter(g => g.length);
@@ -783,7 +810,7 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
   runApple('xcrun', ['--sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-target', triple, hostSource, '-o', resolve(host, 'ExactTestHost')]);
   const hosted = hostedIn(products, bare, 'ExactTestHost.app');
   run('codesign', ['-s', '-', '--force', '--deep', host], { stdio: 'ignore' });
-  const gpuTests = 'ExactKitTests/Canvas2DGpuStressTests', classes = only?.map(c => `ExactKitTests/${c}`);
+  const gpuTests = `ExactKitTests/${canvasGpuClass}`, classes = only?.map(c => `ExactKitTests/${c}`);
   const testDir = resolve(pkg, 'tests/ExactKitTests');
   const selected = t => !classes || classes.some(c => t.startsWith(`${c}/`));
   const touchOnly = hostedTests(testDir, 'touch').filter(selected);
