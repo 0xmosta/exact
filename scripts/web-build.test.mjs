@@ -201,6 +201,35 @@ test('Contract freshness compares compiled reads, including deletion and edits a
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('editing an unrelated site stylesheet during a build keeps Apple and web receipts fresh', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-site-inputs-')));
+  const app = { dir, workspace: dir, target: resolve(dir, 'target'), manifest: {}, crate: () => 'app-apple' };
+  const target = 'aarch64-apple-darwin', started = new Date(Date.now() - 30_000);
+  const receipt = resolve(app.target, 'receipt.json'), dist = resolve(app.target, 'web');
+  const site = resolve(dir, 'site'), unused = resolve(site, 'styles.css'), included = resolve(site, 'included.css');
+  const resource = resolve(site, 'resource.css'), asset = resolve(dir, 'assets/bundle.css');
+  try {
+    const manifest = resolve(dir, 'app.json');
+    writeFileSync(manifest, JSON.stringify({ resources: ['site/resource.css'] }));
+    utimesSync(manifest, 1, 1);
+    mkdirSync(site);
+    mkdirSync(dirname(asset));
+    mkdirSync(dist, { recursive: true });
+    for (const file of [unused, included, resource, asset]) writeFileSync(file, 'before');
+    const inputRoots = [{ file: included }];
+    const inputs = webInputDigests(app, true, inputRoots);
+    const info = resolve(app.target, target, 'debug/libapp_apple.d');
+    mkdirSync(dirname(info), { recursive: true });
+    writeFileSync(info, `libapp_apple.a: ${included}\n`);
+    for (const file of [unused, included, resource, asset]) writeFileSync(file, 'during');
+    writeFileSync(receipt, JSON.stringify({ target, started, build: {} }));
+    writeFileSync(resolve(dist, '.exact-build.json'), JSON.stringify({ target: 'js', inputsAt: +started, inputs, inputRoots }));
+    for (const changes of [receiptChanges(receipt, app), webChanges(dist, app).all]) {
+      expect(changes.sort()).toEqual([included, resource, asset].map(shown).sort());
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a web root's source map names each file by its source's home, else its base name, else as written, and nothing else changes", () => {
   const at = (file, line) => ({ file, line, col: 5, end_col: 9, component: 'Card' });
   const compiled = {
