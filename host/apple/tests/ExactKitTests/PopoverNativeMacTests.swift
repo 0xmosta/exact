@@ -15,7 +15,7 @@ final class PopoverNativeMacTests: XCTestCase {
     private var fixture: SheetFixture?
     override func tearDown() { fixture?.close(); fixture = nil; super.tearDown() }
     private func make() throws -> SheetFixture {
-        let f = try SheetFixture()
+        let f = try SheetFixture(size: CGSize(width: 720, height: 480))
         fixture = f
         // On the screen (AppKit shows no popover in a window that is not), with room on every
         // side of it to put a popover where it was asked.
