@@ -849,7 +849,8 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
   // A test still running at its allowance fails, and the run goes on with the next test in a new
   // process: a test that hangs (as a share sheet waiting on a simulator's `sharingd` can) costs its
   // allowance, not the rest of the run
-  const testRun = (xctestrun, selection, runEnv, parallel = true) => {
+  // Xcode splits tests by class. A single class needs no clones or simulator restart.
+  const testRun = (xctestrun, selection, runEnv, parallel = classes?.length !== 1) => {
     try {
       // Name the build's derived data: without `-derivedDataPath`, xcodebuild starts a folder of its
       // own in `~/Library/Developer/Xcode/DerivedData` for every call
