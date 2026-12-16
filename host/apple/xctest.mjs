@@ -84,7 +84,8 @@ export async function packageViewFixture(root, fixtureDir, triple, appId, env, r
 
 /** Rebuild fixture plans with `env.EXACT_CONTRACT`; write their paths to `<prefix>_<KEY>_PLAN`.
  * Plans embed the current schema digest. App entries need the test app's `appId` to boot. */
-export function compileFixtures(root, run, env, dir, prefix, appId) {
+export function compileFixtures(root, run, env, dir, prefix, appId, only = null) {
+  const wants = name => !only || only.includes(name);
   const contract = args => run(env.EXACT_CONTRACT, ['build', ...args], { env });
   const watchSync = resolve(dir, 'watch-sync');
   mkdirSync(watchSync, { recursive: true });
@@ -93,20 +94,22 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(watchSync, 'app.contract'), '-o', env[`${prefix}_WATCH_SYNC_PLAN`] = resolve(watchSync, 'app.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/layout-only-row.contract'), '-o', env[`${prefix}_LAYOUT_ONLY_ROW_PLAN`] = resolve(dir, 'layout-only-row.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/layout-only-paint.contract'), '-o', env[`${prefix}_LAYOUT_ONLY_PAINT_PLAN`] = resolve(dir, 'layout-only-paint.plan')]);
-  // Made afresh: a target from before the tamber->forma rename keeps an app.tamber here, which contract refuses.
   const iconApp = resolve(dir, 'entries/raster-icons');
-  rmSync(iconApp, { recursive: true, force: true });
-  mkdirSync(resolve(iconApp, 'assets'), { recursive: true });
-  writeFileSync(resolve(iconApp, 'app.json'), JSON.stringify({ app: { id: appId, name: 'Raster icons' }, host: { ios: {}, macos: {} } }));
-  writeFileSync(resolve(iconApp, 'app.forma'), 'forma icons\n\nicons\n  icon.two = icon(svg "two.svg")\n');
-  writeFileSync(resolve(iconApp, 'assets/two.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 24 24"><path fill="#ff0000" d="M0 0h12v24H0Z"/><path fill="#0000ff" d="M12 0h12v24H12Z"/></svg>');
-  writeFileSync(resolve(iconApp, 'app.contract'), 'component App\n  view\n    column\n      button\n        image "symbol:icon.two" -exact-symbol-rendering="multicolor"\n        text "Colours"\n      image "symbol:icon.two" -exact-symbol-rendering="multicolor" width=80 testId="raster-wide"\n');
-  contract([resolve(iconApp, 'app.contract'), '-o', env[`${prefix}_RASTER_ICONS_PLAN`] = resolve(dir, 'raster-icons.plan')]);
-  const iconBundle = env[`${prefix}_RASTER_ICONS_BUNDLE`] = resolve(dir, 'RasterIcons.bundle');
-  mkdirSync(iconBundle, { recursive: true });
-  writeFileSync(resolve(iconBundle, 'Info.plist'), plistFile({ CFBundleIdentifier: 'dev.exact.raster-icons', CFBundlePackageType: 'BNDL' }));
-  appleAssets({ dir: iconApp, name: 'Raster icons', manifest: {} }, iconBundle,
-    { platform: prefix === 'EXACT' ? 'macos' : 'ios', icons: [{ svg: 'two.svg', viewBox: '0 0 24 24' }] });
+  if (wants('FaceSymbolTests') || wants('SnapshotDriverTests')) {
+    // Made afresh: a target from before the tamber->forma rename keeps an app.tamber here, which contract refuses.
+    rmSync(iconApp, { recursive: true, force: true });
+    mkdirSync(resolve(iconApp, 'assets'), { recursive: true });
+    writeFileSync(resolve(iconApp, 'app.json'), JSON.stringify({ app: { id: appId, name: 'Raster icons' }, host: { ios: {}, macos: {} } }));
+    writeFileSync(resolve(iconApp, 'app.forma'), 'forma icons\n\nicons\n  icon.two = icon(svg "two.svg")\n');
+    writeFileSync(resolve(iconApp, 'assets/two.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 24 24"><path fill="#ff0000" d="M0 0h12v24H0Z"/><path fill="#0000ff" d="M12 0h12v24H12Z"/></svg>');
+    writeFileSync(resolve(iconApp, 'app.contract'), 'component App\n  view\n    column\n      button\n        image "symbol:icon.two" -exact-symbol-rendering="multicolor"\n        text "Colours"\n      image "symbol:icon.two" -exact-symbol-rendering="multicolor" width=80 testId="raster-wide"\n');
+    contract([resolve(iconApp, 'app.contract'), '-o', env[`${prefix}_RASTER_ICONS_PLAN`] = resolve(dir, 'raster-icons.plan')]);
+    const iconBundle = env[`${prefix}_RASTER_ICONS_BUNDLE`] = resolve(dir, 'RasterIcons.bundle');
+    mkdirSync(iconBundle, { recursive: true });
+    writeFileSync(resolve(iconBundle, 'Info.plist'), plistFile({ CFBundleIdentifier: 'dev.exact.raster-icons', CFBundlePackageType: 'BNDL' }));
+    appleAssets({ dir: iconApp, name: 'Raster icons', manifest: {} }, iconBundle,
+      { platform: prefix === 'EXACT' ? 'macos' : 'ios', icons: [{ svg: 'two.svg', viewBox: '0 0 24 24' }] });
+  }
 
   contract([resolve(root, 'host/apple/tests/fixtures/fragment.contract'), '-o', env[`${prefix}_FRAGMENT_PLAN`] = resolve(dir, 'fragment.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/geometry-acts.contract'), '-o', env[`${prefix}_GEOMETRY_ACTS_PLAN`] = resolve(dir, 'geometry-acts.plan')]);
@@ -127,6 +130,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     contract([resolve(root, 'host/apple/tests/fixtures/leaf-visibility.contract'), '-o', env[`${prefix}_LEAF_VISIBILITY_PLAN`] = resolve(dir, 'leaf-visibility.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/fullscreen-flight.contract'), '-o', env[`${prefix}_FULLSCREEN_FLIGHT_PLAN`] = resolve(dir, 'fullscreen-flight.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/title-glass-pill.contract'), '-o', env[`${prefix}_TITLE_GLASS_PILL_PLAN`] = resolve(dir, 'title-glass-pill.plan')]);
+  }
+  if (prefix === 'TEST_RUNNER_EXACT' && wants('LaunchColorIOSTests')) {
     // LaunchColorIOSTests reads the build's XML and compiled catalogue as an app bundle.
     const fixtures = env[`${prefix}_LAUNCH_COLOR_FIXTURES`] = resolve(dir, 'launch-colors');
     for (const [name, manifest] of [
@@ -583,7 +588,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   cpSync(resolve(root, 'host/apple/tests/fixtures/activity-bars.contract'), resolve(bars, 'app.contract'));
   writeFileSync(resolve(bars, 'app.json'), JSON.stringify({ app: { id: appId, name: 'Activity bars' }, live_activities: [{ kind: 'bars', component: 'Bars', state: 'BarsState', preview: { start: 0, end: 1 } }] }));
   contract([resolve(bars, 'app.contract'), '--entry', 'bars', '-o', env[`${prefix}_SNAPSHOT_BARS_PLAN`] = resolve(dir, 'bars.plan')]);
-  if (prefix === 'EXACT') {
+  if (prefix === 'EXACT' && wants('SnapshotDriverTests')) {
     const app = resolve(dir, 'SnapshotAssets.app'), resources = resolve(app, 'Contents/Resources');
     const extension = resolve(app, 'Contents/PlugIns/Card.appex');
     const catalog = resolve(dir, 'SnapshotAssets.xcassets');
