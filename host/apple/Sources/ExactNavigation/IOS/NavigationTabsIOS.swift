@@ -317,7 +317,10 @@ extension NavigationHost {
                 guard let self, presenter != nil else { return }
                 let now = tabs.traitCollection
                 // (Only an iPad's bar changes with the width, between floating and not)
-                if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad { refollowTabBarWish() }
+                if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad {
+                    if tabs.hasKnownSizeClassChange(from: previous) { tabBarWishRoute = nil }
+                    refollowTabBarWish()
+                }
                 // Skip the change UIKit reports as the container enters or leaves a window, from or to unspecified
                 if tabs.hasKnownSizeClassChange(from: previous) { syncNextTurn() }
             }
