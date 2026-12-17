@@ -1022,6 +1022,7 @@ impl<D: DataSource> Presenter<D> {
         let geometry = self.refresh_transform_geometry();
         self.sync_surface();
         self.host.acts.sync_dispatch -= 1;
+        self.commit_passed();
         error.or(refined).or(geometry)
     }
     // Collection feedback calls this directly: never recurse through refinement.

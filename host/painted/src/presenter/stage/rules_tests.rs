@@ -234,6 +234,46 @@ fn a_batched_sheet_drag_settles_at_the_pace_and_position_of_its_lift() {
 }
 
 #[test]
+fn a_moving_sheets_drag_finishes_no_commit_pass_per_move() {
+    let mut p = phone_source(APP);
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.);
+    p.host.mark_inputs();
+    let (_, frame) = p.top_sheet().unwrap();
+    let y = frame.1 + 10.;
+    let now = p.host().now();
+    let passes = |p: &mut Presenter<()>,
+                  act: &dyn Fn(&mut Presenter<()>) -> Result<bool, String>| {
+        let before = p.finished_commits;
+        p.person(now, |p| act(p)).unwrap();
+        p.finished_commits - before
+    };
+    passes(&mut p, &|p| p.pointer_down_at(200., y, now, now));
+    // The move past the slop lets the press go: a whole pass.
+    assert!(passes(&mut p, &|p| p.pointer_move_at(200., y + 24., now, now + 8.)) > 0);
+    for i in 1..=4 {
+        let to = y + 24. + 30. * i as f32;
+        assert_eq!(
+            passes(&mut p, &|p| p.pointer_move_at(
+                200.,
+                to,
+                now,
+                now + 8. * (i + 1) as f64
+            )),
+            0,
+            "move {i}"
+        );
+    }
+    let (_, (_, top, _, _)) = p.top_sheet().unwrap();
+    assert!(
+        near(top, frame.1 + 120.),
+        "the sheet follows the finger: {top}"
+    );
+    let end = y + 144.;
+    assert!(passes(&mut p, &|p| p.pointer_up_at(200., end, now, now + 48.)) > 0);
+}
+
+#[test]
 fn a_moving_sheets_batched_samples_feed_its_release_and_move_nothing() {
     // Downward every 8 ms, fast and then slowing, so the release velocity depends on the
     // points between the ends; the first move crosses the slop at either speed.
