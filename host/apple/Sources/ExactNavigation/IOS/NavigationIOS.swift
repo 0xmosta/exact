@@ -1364,7 +1364,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
         defer {
             #if os(iOS)
-            if !syncing { reconcileBackHistory(in: navigationController) }
+            if !syncing { reconcileBackHistory(in: navigationController, settling: true) }
             #endif
             let left = leaveToTabsChange {
                 $0.fit = true
