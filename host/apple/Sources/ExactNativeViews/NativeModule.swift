@@ -895,13 +895,13 @@ final class NativeViews: NativeModuleHosting {
               entry.handle != nil, let root = entry.view, entry.attached?.superview === owner,
               root.window != nil, !owner.disabled, !owner.inert,
               owner.bounds.width > 0, owner.bounds.height > 0 else { return nil }
-        #if os(iOS) || os(tvOS)
+        #if EXACT_AGENT && canImport(UIKit)
         guard owner.presenter?.acceptsNativeText(owner) == true, root.isDescendant(of: owner) else { return nil }
         #endif
         var next: NativePlatformView? = target ?? root
         while let view = next {
             if view.isHidden { return nil }
-            #if os(iOS) || os(tvOS)
+            #if EXACT_AGENT && canImport(UIKit)
             if !view.acceptsAgentTouches || (view.alpha <= 0.01 && view.canvasOverlayOwner == nil) { return nil }
             #endif
             if (view as? NodeView)?.style["display"]?.string == "none" { return nil }
@@ -970,7 +970,7 @@ final class NativeViews: NativeModuleHosting {
         }
         return deliver(payload, to: owner, handle: handle, input: input)
     }
-    #else
+    #elseif EXACT_AGENT
     func typeText(_ owner: NodeView, _ text: String) -> [String: Any] {
         guard let entry = available(owner), let handle = entry.handle, let root = entry.view,
               let presenter = owner.presenter, case .success(let table)? = NativeProcess.table else {
