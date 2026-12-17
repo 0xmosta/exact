@@ -625,7 +625,9 @@ async function main(args, lockHeld = false) {
   // A machine-wide native-build slot, freed with the claim on this app's output once its products are placed.
   release = await acquireSlotWith('native-build', release, { label: `${app.name} (${tv ? 'tvos' : ios ? 'ios' : 'macos'})`, worktree: app.dir });
   const crate = app.crate(ios ? 'ios' : 'macos');
-  const modules = app.modulesFor(tv ? 'tvos' : ios ? 'ios' : 'macos', tv ? 'ios' : undefined); // tvOS builds the iOS shell’s Swift sources.
+  const listed = app.modulesFor(tv ? 'tvos' : ios ? 'ios' : 'macos', tv ? 'ios' : undefined); // tvOS builds the iOS shell’s Swift sources.
+  // `exact-app_experimental` is Exact's own (a guest app a page hosts, `GuestHost`), which no module provides
+  const modules = { ...listed, tags: listed.tags.filter(tag => tag !== 'exact-app_experimental') };
   const gpuCrate = app.crate('gpu');
   const hasGpu = app.hasGpu;
   let ph, prof;

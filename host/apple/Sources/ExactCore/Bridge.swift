@@ -532,10 +532,11 @@ package final class Runtime {
     }
     /// Boot from plan bytes (the dev loop's restart; LLP 1007 §6): state
     /// carried — transactional, so a refused candidate leaves the running
-    /// app exactly as it was.
-    package func bootPlan(_ bytes: Data, width: CGFloat, height: CGFloat) -> Batch {
+    /// app exactly as it was. A `guest` is an app a page hosts, booted from its plan alone, in a sandbox (LLP 1217).
+    package func bootPlan(_ bytes: Data, width: CGFloat, height: CGFloat, guest: Bool = false) -> Batch {
         let batch = on { () -> Batch in
             let n = write(bytes)
+            if guest { return replaced(read(exact_boot_guest(rt, n, Float(width), Float(height)))) }
             return replaced(read(withAssetRoot { exact_boot_plan(rt, n, Float(width), Float(height), $0, $1) }))
         }
         return islands(batch)

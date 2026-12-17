@@ -404,6 +404,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         // UIKit's row menu wins over text selection. An authored menu
         // nearer the hit still belongs to that node (LLP 1115.000 D11.6).
         if view is NodeView ? NodeView.nativeEditor(hit, below: view) : NodeView.nativeInputOwns(hit, below: view) { return nil }
+        if NodeView.inGuest(hit, below: view) { return nil } // a guest app's long press is its own
         if let hit = hit as? NodeView,
            let nearest = hit.contextMenuSource(at: hit.convert(location, from: view)), nearest !== source { return nil }
         let pop = link == nil ? popover(named: name) : nil

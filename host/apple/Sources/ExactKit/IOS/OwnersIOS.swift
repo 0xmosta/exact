@@ -504,7 +504,7 @@ package final class OwnerBlocks {
     private func reports(_ session: ExactSession) -> Data {
         guard samplesOwners else { return Data() }
         let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
-        let wire = session.view.map { presenter.sessionUpdate(of: $0) }
+        let wire = session.isGuest ? nil : session.view.map { presenter.sessionUpdate(of: $0) } // a guest fills its node
         let changed = wire != nil && wire != toldSession
         if changed { toldSession = wire }
         #if os(iOS)

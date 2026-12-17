@@ -438,7 +438,7 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
     /// lifts the node, as a long press there opens the node's context menu.
     /// The nodes are the presenter's, by identity.
     static func keepsContact(_ node: NodeView, from hit: UIView?, in presenter: Presenter) -> Bool {
-        if node.disabled || (hit === node && node.touchSelectsText) { return true }
+        if node.disabled || (hit === node && node.touchSelectsText) || NodeView.inGuest(hit, below: node) { return true }
         let nodes = Dictionary(presenter.views.values.map { (ObjectIdentifier($0), $0) }, uniquingKeysWith: { first, _ in first })
         var view = hit, control = false
         while let v = view, v !== node {

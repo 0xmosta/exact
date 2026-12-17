@@ -548,6 +548,40 @@ macro_rules! data_source_self {
     };
 }
 
+// The source a guest app answers with, `()`, borrowed as the receiver is
+macro_rules! data_source_none {
+    (mut $this:ident) => {
+        &mut ()
+    };
+    ($this:ident) => {
+        &()
+    };
+}
+
+// One method of `Option<D>`'s source: the app's own where it has one, else `()`'s. `replacement` rebuilds the app's
+// own source for a reload, which a guest does not have.
+macro_rules! data_source_option {
+    (replacement(&$receiver:ident $($this:ident)? $(, $arg:ident: $arg_type:ty)*) $(-> $result:ty)?) => {
+        fn replacement(&$receiver $($this)?, $($arg: $arg_type),*) -> Result<Self, DataError>
+        where
+            Self: Sized,
+        {
+            match data_source_self!($receiver $($this)?) {
+                Some(data) => <D as DataSource>::replacement(data, $($arg),*).map(Some),
+                None => <() as DataSource>::replacement(&(), $($arg),*).map(|()| None),
+            }
+        }
+    };
+    ($name:ident(&$receiver:ident $($this:ident)? $(, $arg:ident: $arg_type:ty)*) $(-> $result:ty)?) => {
+        fn $name(&$receiver $($this)?, $($arg: $arg_type),*) $(-> $result)? {
+            match data_source_self!($receiver $($this)?) {
+                Some(data) => <D as DataSource>::$name(data, $($arg),*),
+                None => <() as DataSource>::$name(data_source_none!($receiver $($this)?), $($arg),*),
+            }
+        }
+    };
+}
+
 macro_rules! data_source {
     (
         required {
@@ -617,6 +651,25 @@ macro_rules! data_source {
                 $(#[$doc])*
                 fn $name(&$receiver $($this)?, $($arg: $arg_type),*) $(-> $result)?
                     $(where Self: $bound,)?;
+            )*
+        }
+
+        /// The app's own source, or none: a guest app hosted in a page answers nothing (`()`), whatever its host's
+        /// sessions answer with, in one registry of the host's type
+        impl<D: DataSource> DataSourceWrapper for Option<D> {
+            $(
+                fn $new(&mut $new_self, $($new_arg: $new_type),*) -> $new_result {
+                    match $new_self {
+                        Some(data) => <D as DataSource>::$new(data, $($new_arg),*),
+                        None => <() as DataSource>::$new(&mut (), $($new_arg),*),
+                    }
+                }
+            )*
+            $(
+                data_source_option!($required(&$r_receiver $($r_self)? $(, $r_arg: $r_type)*) -> $r_result);
+            )*
+            $(
+                data_source_option!($name(&$receiver $($this)? $(, $arg: $arg_type)*) $(-> $result)?);
             )*
         }
 

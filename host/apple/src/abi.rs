@@ -1435,6 +1435,7 @@ pub type Cell<D> = RefCell<Bridge<D>>;
 
 mod answers;
 mod boot;
+mod guest;
 pub use boot::asset_root_from_bytes;
 mod canvas_performance;
 use boot::PreparedHost;

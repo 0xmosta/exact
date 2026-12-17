@@ -837,7 +837,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
             if hosted { return }
             // In UIKit's search results the touch leaves their search field editing (`endEditing(pressed:)`), wherever
             // it ends: a result's touch bubbles to a route's page viewport too
-            if let presenter { presenter.endEditing(pressed: t.view ?? self); return }
+            if let presenter { presenter.endEditingForPress(t.view ?? self); return }
             endEditing(true)
         }
     }
