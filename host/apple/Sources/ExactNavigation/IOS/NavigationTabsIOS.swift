@@ -263,6 +263,7 @@ extension NavigationHost {
                     guard stillInstalling() else { return nil }
                 }
                 let drawn = DrawnTabContainer()
+                drawn.host = self
                 drawn.setViewControllers(navs, selected: p.at)
                 guard stillInstalling() else {
                     drawn.setViewControllers([], selected: 0)
