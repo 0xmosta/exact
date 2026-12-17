@@ -379,15 +379,18 @@ impl<D: DataSource> Presenter<D> {
     /// Record a raw touch point's sample for pan velocity without emitting a
     /// move. Returns `false` when the full move must still be dispatched —
     /// before a pan is recognized or when a canvas, pinch, hold, group, or drag
-    /// surface wants every raw point.
+    /// surface wants every raw point. A sheet already moving under the finger
+    /// takes the sample for its release velocity ([`Self::stage_drag_sample`]).
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn record_pan_sample(&mut self, x: f32, y: f32, at_ms: f64) -> bool {
         if self.field_drag.is_some()
             || self.range_drag.is_some()
             || self.mouse_selection.anchor_held()
-            || self.stage_contact().is_some()
         {
             return false;
+        }
+        if self.stage_contact().is_some() {
+            return self.stage_drag_sample(y, at_ms);
         }
         let Some(c) = self.contact.as_mut() else {
             return true;

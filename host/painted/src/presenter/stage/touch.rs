@@ -444,6 +444,31 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// A sample the reader batched before a move's last, while a sheet moves
+    /// under the finger: it feeds the release velocity only, and the batch's
+    /// last point moves the sheet. Not before the slop, which a full move
+    /// crosses, nor while a list shares the drag, which scrolls by each point.
+    /// Whether the sheet took it.
+    #[cfg(any(target_os = "android", test))]
+    pub(in crate::presenter) fn stage_drag_sample(&mut self, y: f32, event: f64) -> bool {
+        let owner = self.pointer_kind;
+        match &mut self.stage.gesture {
+            Some(Gesture::Drag {
+                moving: true,
+                nested: false,
+                sampled_ms,
+                velocity,
+                contact,
+                ..
+            }) if contact.owner == owner && y.is_finite() && event.is_finite() => {
+                velocity.push(event / 1000., Value::scalar(y.into()));
+                *sampled_ms = event;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(in crate::presenter) fn clear_pending_sheet_drag(&mut self) {
         self.stage
             .gesture

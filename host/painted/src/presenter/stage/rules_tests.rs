@@ -234,6 +234,56 @@ fn a_batched_sheet_drag_settles_at_the_pace_and_position_of_its_lift() {
 }
 
 #[test]
+fn a_moving_sheets_batched_samples_feed_its_release_and_move_nothing() {
+    // Downward every 8 ms, fast and then slowing, so the release velocity depends on the
+    // points between the ends; the first move crosses the slop at either speed.
+    let trace = [24., 80., 150., 200., 230., 244., 250.];
+    let along = |dy: f32, flick: f32| 24. + (dy - 24.) * flick;
+    for flick in [1., 0.25] {
+        let settle = |batched: bool| {
+            let mut p = phone_source(APP);
+            tap(&mut p, "open-info");
+            after(&mut p, 1000.);
+            let (_, frame) = p.top_sheet().unwrap();
+            let y = frame.1 + 10.;
+            let now = p.host().now();
+            let at = |i: usize| now - 200. + 8. * i as f64;
+            p.pointer_down_at(200., y, now, at(0)).unwrap();
+            // Before the slop a sample is not the sheet's: a full move crosses it.
+            assert!(!p.record_pan_sample(200., y + 2., at(0) + 1.));
+            p.pointer_move_at(200., y + 24., now, at(1)).unwrap();
+            let last = trace.len() - 1;
+            for (i, &dy) in trace.iter().enumerate().take(last).skip(1) {
+                let to = y + along(dy, flick);
+                if batched {
+                    let before = p.top_sheet().map(|(_, f)| f.1);
+                    assert!(p.record_pan_sample(200., to, at(i + 1)));
+                    assert_eq!(
+                        p.top_sheet().map(|(_, f)| f.1),
+                        before,
+                        "a sample moved the sheet"
+                    );
+                } else {
+                    p.pointer_move_at(200., to, now, at(i + 1)).unwrap();
+                }
+            }
+            let end = y + along(trace[last], flick);
+            p.pointer_move_at(200., end, now, at(last + 1)).unwrap();
+            p.pointer_up_at(200., end, now, at(last + 1)).unwrap();
+            after(&mut p, 1000.);
+            p.top_sheet().map(|(_, f)| f.1)
+        };
+        let moved = settle(false);
+        let sampled = settle(true);
+        assert_eq!(
+            sampled.map(|t| (t * 100.).round()),
+            moved.map(|t| (t * 100.).round()),
+            "flick {flick}"
+        );
+    }
+}
+
+#[test]
 fn nan_x_move_while_sheet_drag_pending_reaches_pointer_validation() {
     let mut p = phone_source(APP);
     tap(&mut p, "open-info");
