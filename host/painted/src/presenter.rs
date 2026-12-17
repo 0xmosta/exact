@@ -188,6 +188,8 @@ mod events_tests;
 #[cfg(test)]
 mod kept_rows_tests;
 #[cfg(test)]
+mod kept_split_rows_tests;
+#[cfg(test)]
 mod longpoll_tests;
 #[cfg(test)]
 mod module_events_tests;
