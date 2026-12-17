@@ -554,8 +554,9 @@ uint32_t exact_entry_timeline(ExactRuntime rt, double now_ms, double remaining_m
 /* Gallery-only query: a fresh data seam and scratch store, no host activation. */
 uint32_t exact_refresh_entry(ExactRuntime rt, double now_ms, size_t configuration);
 uint32_t exact_boot_plan(ExactRuntime rt, size_t len, float width, float height, const uint8_t *assets, size_t assets_len);
-/* Boot a guest app (an app a page hosts) from the input buffer's first len plan bytes, with no data, store or I/O. */
-uint32_t exact_boot_guest(ExactRuntime rt, size_t len, float width, float height);
+/* Boot a guest app (an app a page hosts) from the input buffer: plan_len plan bytes, then receipt_len bytes of its
+ * module receipt and logic_len of its bytecode, both empty for a Contract app; no store or I/O. */
+uint32_t exact_boot_guest(ExactRuntime rt, size_t plan_len, size_t receipt_len, size_t logic_len, float width, float height);
 /* First root's launch viewport flags without settlement (bit 0: literal
  * viewport-fit=cover, bit 1: navigation root taking the whole view). Input
  * plan bytes of length len, or the baked plan when len is zero. */

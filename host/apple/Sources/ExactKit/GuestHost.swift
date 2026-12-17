@@ -1,9 +1,10 @@
 // The apps a page hosts: a node of the reserved module tag `exact-app_experimental` runs a compiled plan (its `plan`
-// prop, in base64) as a guest app, in a session of its own (`ExactApp.makeGuestSession`) shown by an embedded
-// `ExactView` on the node's content box. A guest boots with no data, store or I/O (`ExactSession.bootGuest`): it runs
-// in a sandbox, and LLP 1217 states what that guarantees and what it does not. One with a `guestKey` is kept, paused,
-// with its state, when its node leaves (a list's row scrolled away), and comes back when a node with the same key and
-// plan shows; the newest few are kept, and none past a memory warning. iOS only: elsewhere the node stays empty.
+// prop, in base64), with its TypeScript's bytecode and module receipt where it has them (`logic`, `receipt`), as a
+// guest app, in a session of its own (`ExactApp.makeGuestSession`) shown by an embedded `ExactView` on the node's
+// content box. A guest boots with no data, store or I/O (`ExactSession.bootGuest`): it runs in a sandbox, and LLP 1217
+// states what that guarantees and what it does not. One with a `guestKey` is kept, paused, with its state, when its
+// node leaves (a list's row scrolled away), and comes back when a node with the same key and plan shows; the newest
+// few are kept, and none past a memory warning. iOS only: elsewhere the node stays empty.
 //
 // Guest apps are experimental, as their tag's name says: the tag, its props and what a guest can do may change or be
 // removed.
@@ -41,15 +42,15 @@ package final class GuestHost {
     private final class Guest {
         let session: ExactSession
         let view: ExactView
-        let plan: Data
+        let code: GuestCode
         let key: String
         let title: String
         var booted = false
 
-        init(session: ExactSession, plan: Data, key: String, title: String) {
+        init(session: ExactSession, code: GuestCode, key: String, title: String) {
             self.session = session
             view = ExactView(session: session, embedded: true)
-            self.plan = plan
+            self.code = code
             self.key = key
             self.title = title
         }
@@ -57,7 +58,7 @@ package final class GuestHost {
 
     private var guests: [UInt32: Guest] = [:]
     /// The title shown in a node whose plan could not run, with what it was given, so a later prop leaves it be
-    private var refused: [UInt32: (label: UILabel, plan: Data?, title: String)] = [:]
+    private var refused: [UInt32: (label: UILabel, code: GuestCode?, title: String)] = [:]
     /// Guests whose nodes left, newest last, by key
     private var kept: [Guest] = []
     private static let keptLimit = 6
@@ -71,18 +72,18 @@ package final class GuestHost {
         let title = props["appTitle"] as? String ?? "App"
         let key = props["guestKey"] as? String ?? ""
         // A guest hosts no guest
-        let plan = session.isGuest ? nil : (props["plan"] as? String).flatMap { Data(base64Encoded: $0) }
-        if let guest = guests[owner.id], guest.plan == plan, guest.key == key { return }
-        if let shown = refused[owner.id], shown.plan == plan, shown.title == title { return }
+        let code = session.isGuest ? nil : GuestCode(props)
+        if let guest = guests[owner.id], guest.code == code, guest.key == key { return }
+        if let shown = refused[owner.id], shown.code == code, shown.title == title { return }
         // A key swapped on the same node keeps the guest it showed; a new plan for the same key replaces it
         remove(owner.id, keeping: guests[owner.id].map { $0.key != key } ?? false)
-        guard let plan else { return refuse(owner, plan: nil, title: title) }
+        guard let code else { return refuse(owner, code: nil, title: title) }
         if !key.isEmpty, let index = kept.firstIndex(where: { $0.key == key }) {
             let guest = kept.remove(at: index)
-            if guest.plan == plan { return attach(guest, to: owner) }
+            if guest.code == code { return attach(guest, to: owner) }
             guest.session.destroy()
         }
-        let guest = Guest(session: session.app.makeGuestSession(label: "\(session.label)/app-\(owner.id)"), plan: plan, key: key, title: title)
+        let guest = Guest(session: session.app.makeGuestSession(label: "\(session.label)/app-\(owner.id)"), code: code, key: key, title: title)
         attach(guest, to: owner)
         boot(guest, in: owner)
     }
@@ -131,9 +132,9 @@ package final class GuestHost {
             return
         }
         guest.booted = true
-        if guest.session.bootGuest(plan: guest.plan, size: size).error != nil {
+        if guest.session.bootGuest(guest.code, size: size).error != nil {
             remove(owner.id, keeping: false)
-            refuse(owner, plan: guest.plan, title: guest.title)
+            refuse(owner, code: guest.code, title: guest.title)
         }
     }
 
@@ -151,8 +152,9 @@ package final class GuestHost {
         while kept.count > Self.keptLimit { kept.removeFirst().session.destroy() }
     }
 
-    /// A plan that cannot run here (missing, or made by another Exact) shows the app's title in its place
-    private func refuse(_ owner: NodeView, plan: Data?, title: String) {
+    /// A plan that cannot run here (missing, made by another Exact, or with TypeScript this app cannot run) shows the
+    /// app's title in its place
+    private func refuse(_ owner: NodeView, code: GuestCode?, title: String) {
         let label = UILabel()
         label.text = title
         label.textAlignment = .center
@@ -160,7 +162,7 @@ package final class GuestHost {
         label.font = .preferredFont(forTextStyle: .footnote)
         label.frame = owner.contentBox()
         (owner.clipBox ?? owner).addSubview(label)
-        refused[owner.id] = (label, plan, title)
+        refused[owner.id] = (label, code, title)
     }
     #else
     package func owns(_ owner: NodeView) -> Bool { false }
@@ -179,16 +181,30 @@ extension ExactApp {
     }
 }
 
+/// What a guest app runs: its plan, and its TypeScript's module receipt and bytecode, empty for a Contract app.
+/// Nil for props without a plan, or with one or bytecode that is not base64.
+package struct GuestCode: Equatable {
+    let plan: Data, receipt: Data, logic: Data
+
+    init?(_ props: [String: Any]) {
+        guard let plan = (props["plan"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return nil }
+        let text = props["logic"] as? String ?? ""
+        guard let logic = text.isEmpty ? Data() : Data(base64Encoded: text) else { return nil }
+        (self.plan, self.logic) = (plan, logic)
+        receipt = Data((props["receipt"] as? String ?? "").utf8)
+    }
+}
+
 extension ExactSession {
-    /// Boot a guest app from its plan at `size`: the runtime's guest boot, with no data, store or I/O
-    /// (`Runtime.bootGuest`), and none of the app's start location, dev generation, share claim or profile resolver
+    /// Boot a guest app from its code at `size`: the runtime's guest boot, with no store or I/O (`Runtime.bootPlan`),
+    /// and none of the app's start location, dev generation, share claim or profile resolver
     @discardableResult
-    package func bootGuest(plan bytes: Data, size: CGSize) -> Batch {
+    package func bootGuest(_ code: GuestCode, size: CGSize) -> Batch {
         let started = CACurrentMediaTime()
         primePreferences()
         primeTime()
         let checkpoint = text.checkpoint()
-        let batch = runtime.bootPlan(bytes, width: size.width, height: size.height, guest: true)
+        let batch = runtime.bootPlan(code.plan, width: size.width, height: size.height, guest: (code.receipt, code.logic))
         if batch.error == nil { committedViewportSize = size } else { text.restore(checkpoint) }
         return finishBoot(batch, started: started)
     }

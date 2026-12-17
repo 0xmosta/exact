@@ -339,6 +339,7 @@ fn main() {
         "llp1195",
         "share-ack",
         "read-range-agent",
+        "guest",
     ] {
         let source = manifest.join(format!("tests/fixtures/{name}.ts"));
         println!("cargo:rerun-if-changed={}", source.display());

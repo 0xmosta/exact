@@ -41,7 +41,7 @@ fn fixture(source: &str) -> (Bridge<Rows>, String, Rc<Counter<usize>>) {
     fixture_as(source, |rows| rows)
 }
 
-/// The fixture with its rows as `wrap` gives them: the exports' registry holds `Option<Rows>`
+/// The fixture with its rows as `wrap` gives them: the exports' registry holds `HostedSource<Rows>`
 fn fixture_as<D: DataSource>(
     source: &str,
     wrap: impl FnOnce(Rows) -> D,
@@ -679,7 +679,7 @@ mod exports {
     #[test]
     fn collection_export_uses_the_runtime_buffer_and_refuses_dead_or_busy_handles() {
         let rt = exact_create();
-        let (bridge, _, _) = fixture_as(SOURCE, Some);
+        let (bridge, _, _) = fixture_as(SOURCE, exact_runner::HostedSource::App);
         let bytes = facts(&snapshot(&bridge), 16_000.).encode().unwrap();
         with_entry(&EXACT_RUNTIMES, rt, |entry| {
             entry.bridge = bridge;
@@ -728,10 +728,10 @@ component App
               text "Refresh"
             text `${refreshes}` testId="count"
 "#;
-        let mut bridge = Bridge::<Option<Rows>>::new();
+        let mut bridge = Bridge::<exact_runner::HostedSource<Rows>>::new();
         bridge.boot(
             &contract::compile(APP).unwrap().encode(),
-            Some(Rows::default()),
+            exact_runner::HostedSource::App(Rows::default()),
             Hooks::none(),
             400.,
             800.,
