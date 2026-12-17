@@ -112,8 +112,10 @@ impl<D: DataSource> ModuleLinks<D> {
         presence: bool,
         lists: bool,
     ) -> Self {
-        let modules =
-            plan.modules.is_empty() && plan.views.is_empty() && plan.module_events.is_empty();
+        let modules = plan.modules.is_empty()
+            && plan.views.is_empty()
+            && plan.module_events.is_empty()
+            && !crate::uses::hosts_guests(plan);
         ModuleLinks {
             source_answer: self.source_answer,
             unanswered_source: self.unanswered_source,

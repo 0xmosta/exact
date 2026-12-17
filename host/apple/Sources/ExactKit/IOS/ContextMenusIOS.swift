@@ -734,7 +734,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 AgentPasteboard.copy(url.absoluteString, to: session.agentPasteboard, log: session.log)
             }
         ]
-        if let share = ShareLink.installed {
+        if presenter?.session?.isGuest != true, let share = ShareLink.installed { // a guest app shares nothing (LLP 1217 G2)
             items.append(UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self, owner] _ in
                 guard let self, let source = owner.source, self.live(source), let session = self.presenter?.session else { return }
                 let rect = owner.inlineID.flatMap { self.presenter?.inlineText($0) }.flatMap { source.inlineRects($0).first } ?? source.bounds

@@ -8,6 +8,7 @@
 //
 // Guest apps are experimental, as their tag's name says: the tag, its props and what a guest can do may change or be
 // removed.
+import CExact
 #if canImport(UIKit)
 import UIKit
 #else
@@ -30,6 +31,25 @@ package final class GuestHost {
         #if os(iOS)
         memoryWarning.map(NotificationCenter.default.removeObserver)
         #endif
+        activation.map(NotificationCenter.default.removeObserver)
+    }
+
+    /// Guests' capability calls made before the page's data source was active, run when it is
+    private var waiting: [() -> Void] = []
+    private var activation: NSObjectProtocol?
+
+    /// Run `call` once the page's data source is active, which runs the `tools` a capability names
+    func whenActive(_ call: @escaping () -> Void) {
+        guard !session.dataActivated else { return call() }
+        waiting.append(call)
+        activation = activation ?? NotificationCenter.default.addObserver(forName: ExactSession.dataActivated, object: session, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let calls = self.waiting
+                self.waiting = []
+                calls.forEach { $0() }
+            }
+        }
     }
 
     /// The reserved module tag of an app a page hosts, whose name says that guest apps are experimental
@@ -73,17 +93,21 @@ package final class GuestHost {
         let key = props["guestKey"] as? String ?? ""
         // A guest hosts no guest
         let code = session.isGuest ? nil : GuestCode(props)
-        if let guest = guests[owner.id], guest.code == code, guest.key == key { return }
+        // The page may pass, swap or withdraw a capability at any time, the guest running on
+        let granted = GuestCapabilities(page: session, props: props, key: key, title: title)
+        if let guest = guests[owner.id], guest.code == code, guest.key == key { guest.session.capabilities = granted; return }
         if let shown = refused[owner.id], shown.code == code, shown.title == title { return }
         // A key swapped on the same node keeps the guest it showed; a new plan for the same key replaces it
         remove(owner.id, keeping: guests[owner.id].map { $0.key != key } ?? false)
         guard let code else { return refuse(owner, code: nil, title: title) }
         if !key.isEmpty, let index = kept.firstIndex(where: { $0.key == key }) {
             let guest = kept.remove(at: index)
+            guest.session.capabilities = granted
             if guest.code == code { return attach(guest, to: owner) }
             guest.session.destroy()
         }
         let guest = Guest(session: session.app.makeGuestSession(label: "\(session.label)/app-\(owner.id)"), code: code, key: key, title: title)
+        guest.session.capabilities = granted
         attach(guest, to: owner)
         boot(guest, in: owner)
     }
@@ -101,6 +125,7 @@ package final class GuestHost {
 
     /// The page ends or reloads: every guest ends with it
     package func destroyAll() {
+        waiting.removeAll()
         for id in Array(guests.keys) { remove(id, keeping: false) }
         for shown in refused.values { shown.label.removeFromSuperview() }
         refused.removeAll()
@@ -192,6 +217,86 @@ package struct GuestCode: Equatable {
         guard let logic = text.isEmpty ? Data() : Data(base64Encoded: text) else { return nil }
         (self.plan, self.logic) = (plan, logic)
         receipt = Data((props["receipt"] as? String ?? "").utf8)
+    }
+}
+
+/// The capabilities a page passes a guest app (LLP 1217 D1): each the name of one of the page's
+/// `tools`, which the host calls when the guest uses it. The guest never sees the name.
+package struct GuestCapabilities {
+    /// The props that pass a capability, by the capability they pass
+    static let names = ["fetch"]
+    weak var page: ExactSession?
+    let handlers: [String: String]
+    let key: String, title: String
+
+    init(page: ExactSession, props: [String: Any], key: String, title: String) {
+        self.page = page
+        handlers = Self.names.reduce(into: [:]) { handlers, name in
+            if let handler = props[name] as? String, !handler.isEmpty { handlers[name] = handler }
+        }
+        (self.key, self.title) = (key, title)
+    }
+}
+
+/// The page's answer to a capability call, carried from the owner thread to the main one
+private final class CapabilityReply {
+    let answered: (Data) -> Void
+    init(_ answered: @escaping (Data) -> Void) { self.answered = answered }
+}
+
+private let capabilityReplied: ExactInvokeReply = { ctx, answer, length in
+    guard let ctx else { return }
+    let reply = Unmanaged<CapabilityReply>.fromOpaque(ctx).takeRetainedValue()
+    let data = answer.map { Data(bytes: $0, count: Int(length)) } ?? Data()
+    DispatchQueue.main.async { reply.answered(data) }
+}
+
+extension ExactSession {
+    /// A guest's use of a capability (LLP 1217 D2): the page's handler runs with the whole request
+    /// and what it returns is the guest's response. Never inside the guest's batch: on the next turn.
+    func callCapability(_ op: [String: Any]) {
+        guard let ticket = (op["ticket"] as? NSNumber)?.uint64Value else { return }
+        let call = op["call"] as? [String: Any] ?? [:]
+        DispatchQueue.main.async { [weak self] in self?.useCapability(ticket, call) }
+    }
+
+    /// The capability as the page passes it now, for a request the guest still waits on: a call made
+    /// before the page's data source is active waits for it, then looks again (LLP 1217 G9)
+    private func useCapability(_ ticket: UInt64, _ call: [String: Any]) {
+        guard state != .destroyed, runtime.requestActive(ticket) else { return }
+        let name = call["capability"] as? String ?? ""
+        guard !pausedAsGuest, let granted = capabilities, let handler = granted.handlers[name], let page = granted.page,
+              page.state != .destroyed else {
+            return answerCapability(ticket, "its page passed this app no \(name) capability")
+        }
+        guard page.dataActivated else { return page.guests.whenActive { [weak self] in self?.useCapability(ticket, call) } }
+        let args: [String: Any] = ["request": call["request"] ?? [:], "guest": ["key": granted.key, "title": granted.title]]
+        let body: [String: Any] = ["extension": GuestHost.tag, "handle": granted.key, "handler": handler, "args": args]
+        guard let text = try? JSONSerialization.data(withJSONObject: body) else {
+            return answerCapability(ticket, "its page's \(name) capability could not be called")
+        }
+        let reply = CapabilityReply { [weak self] answer in self?.capabilityAnswered(ticket, call, answer) }
+        page.runtime.invokeModule(String(decoding: text, as: UTF8.self), reply: capabilityReplied, ctx: Unmanaged.passRetained(reply).toOpaque())
+    }
+
+    /// The handler's answer, `{"text"}` with what it returned or `{"error", "message"}`: the page logs
+    /// why it failed, and the guest learns only that it did
+    private func capabilityAnswered(_ ticket: UInt64, _ call: [String: Any], _ answer: Data) {
+        guard state != .destroyed, runtime.requestActive(ticket) else { return }
+        let reply = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any] ?? [:]
+        // A page busy with a call from the main thread takes this one on the next turn
+        if reply["error"] as? String == "InvalidStateError", (reply["message"] as? String)?.hasSuffix("busy") == true {
+            return DispatchQueue.main.async { [weak self] in self?.useCapability(ticket, call) }
+        }
+        guard let text = reply["text"] as? String else {
+            return answerCapability(ticket, "its page's \(call["capability"] as? String ?? "") capability failed")
+        }
+        apply(runtime.fulfillSurface(ticket, kind: 9, body: Data(text.utf8), now: now()))
+    }
+
+    private func answerCapability(_ ticket: UInt64, _ refusal: String) {
+        guard state != .destroyed, runtime.requestActive(ticket) else { return }
+        apply(runtime.fulfillSurface(ticket, kind: 2, body: Data(refusal.utf8), now: now()))
     }
 }
 

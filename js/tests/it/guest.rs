@@ -56,3 +56,55 @@ fn a_guest_whose_module_asks_for_grants_is_refused() {
         "{batch}"
     );
 }
+
+const PAGE_TOOLS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/guest-page.hbc"));
+
+/// A guest's use of a capability its page passed it runs the page's handler with the whole request and
+/// which guest made it; what the handler returns is the guest's response, a handler the page lacks is
+/// an error, and a page that hosts no guest refuses the call (LLP 1217 D2)
+#[test]
+fn a_capability_call_runs_the_page_s_handler_with_the_whole_request() {
+    let module = Module::loaded(PAGE_TOOLS.to_vec(), "test.guest-page", "").unwrap();
+    let page = "component App\n  view\n    exact-app_experimental plan=\"\" fetch=\"guestFetch\" width=320 height=200\n";
+    let plan = contract::compile(page).unwrap();
+    let mut runner = exact_runner::Runner::boot(
+        plan,
+        module,
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let call = |runner: &mut exact_runner::Runner<Module>, handler: &str| -> serde_json::Value {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let body = serde_json::json!({"extension": "exact-app_experimental", "handle": "k1", "handler": handler, "args": {
+            "request": {"method": "GET", "url": "https://api.example.com/hello", "headers": [["x-guest", "yes"]], "redirect": "follow"},
+            "guest": {"key": "k1", "title": "Hello"}}});
+        runner.invoke_module(
+            &body.to_string(),
+            Box::new(move |answer| drop(tx.send(answer))),
+        );
+        serde_json::from_str(&rx.try_recv().unwrap()).unwrap()
+    };
+    let answer = call(&mut runner, "guestFetch");
+    let response: serde_json::Value =
+        serde_json::from_str(answer["text"].as_str().expect(&answer.to_string())).unwrap();
+    assert_eq!(response["status"], 200);
+    assert_eq!(
+        response["body"],
+        "GET https://api.example.com/hello x-guest=yes for k1"
+    );
+    assert_eq!(call(&mut runner, "missing")["error"], "NotFoundError");
+    // A page that hosts no guest has no capability for one to call
+    let module = Module::loaded(PAGE_TOOLS.to_vec(), "test.guest-page", "").unwrap();
+    let plan = contract::compile("component App\n  view\n    text \"Page\"\n").unwrap();
+    let mut alone = exact_runner::Runner::boot(
+        plan,
+        module,
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(call(&mut alone, "guestFetch")["error"], "NotAllowedError");
+}

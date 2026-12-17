@@ -361,13 +361,13 @@ public final class ExactSession {
     let webviews: any WebHosting
     package let natives: any NativeModuleHosting
     package let isGuest: Bool // an app a page hosts, without the app's data, modules, shares or dev loop (`GuestHost`)
-    package private(set) lazy var guests = GuestHost(session: self)
+    package private(set) lazy var guests = GuestHost(session: self); package var capabilities: GuestCapabilities? // a guest's, from its page (LLP 1217 D1)
     /// The file and document pickers (LLP 1069.002, LLP 1069.010).
     lazy var picker: any FilePicking = isGuest ? NoPicker(session: self) : (PickerLink.make?(self) ?? NoPicker(session: self))
     var documentScopes: [URL] = [] // the documents this session minted, under their security scope until it ends (SessionDocuments.swift)
     /// The voice table's output (LLP 1096 D8); settable for tests.
-    lazy var sound: any AudioOutputting = MediaLink.makeSound?(self) ?? NoAudioOutput()
-    lazy var midi: any AudioOutputting = MediaLink.makeMIDI?(self) ?? NoAudioOutput()
+    lazy var sound: any AudioOutputting = isGuest ? NoAudioOutput() : (MediaLink.makeSound?(self) ?? NoAudioOutput()) // a guest's would take the app's audio session
+    lazy var midi: any AudioOutputting = isGuest ? NoAudioOutput() : (MediaLink.makeMIDI?(self) ?? NoAudioOutput())
     var activityOutput: (any ActivityOutputting)?
     package let frames: Frames
     /// A session's presented frames (LLP 1079 D3); a session the agent did not launch under its clock has one only
@@ -545,8 +545,8 @@ public final class ExactSession {
         core = SessionCore(runtime: runtime, text: TextEngine.pair(resolve: { [weak app, isGuest] source in isGuest ? nil : app?.resolveAsset(source) }, read: { [weak app, isGuest] source in isGuest ? nil : app?.assetBytes(source) },
                                bundled: { [weak app, isGuest] source in isGuest ? nil : app?.bundledAsset(source) }))
         presenter = Presenter()
-        canvases = SurfacesLink.installed?.canvases() ?? NoCanvases()
-        webviews = MediaLink.makeWeb?() ?? NoWebViews()
+        canvases = isGuest ? NoCanvases() : (SurfacesLink.installed?.canvases() ?? NoCanvases()) // a guest runs none of the app's GPU code (LLP 1217 D3)
+        webviews = isGuest ? NoWebViews() : (MediaLink.makeWeb?() ?? NoWebViews()) // nor loads pages, whose requests no capability carries
         frames = Frames()
         presenter.session = self; RowReuse.adopt(self)
         runtime.marksAct = { [unowned self] in marksAct }
@@ -566,7 +566,7 @@ public final class ExactSession {
         // LLP 1056 D8, D9: Canvas 2D measures with this engine, draws the
         // handles this session decodes and backs at the display's scale (D4).
         presenter.canvas2d.textEngine = { [weak self] in self?.text }
-        presenter.canvas2d.assetBytes = { [weak app, isGuest] in isGuest ? nil : app?.assetBytes($0) }
+        presenter.canvas2d.assetBytes = { [weak app, isGuest] in isGuest ? nil : app?.assetBytes($0) }; presenter.canvas2d.sandboxed = isGuest; text.sandboxed = isGuest
         presenter.canvas2d.onReplayEnded = { [weak self] showed in self?.workEnded(changedScreen: showed) }
         #if canImport(UIKit)
         let scale = presenter.viewport.traitCollection.displayScale
@@ -1204,7 +1204,7 @@ public final class ExactSession {
             if activityOutput == nil { activityOutput = ModuleSeamLink.makeActivities?(self) }
             activityOutput?.enqueue(op.payload)
         }
-        for op in outputs.surfaces where !drainingForQuit { pendingSurfaceWork.append((op.payload, generation)) }
+        for op in outputs.surfaces where !drainingForQuit { pendingSurfaceWork.append((op.payload, generation)) }; for op in outputs.guestCalls where !drainingForQuit { callCapability(op.payload) }
         if !ExactEnv.agentMode, !drainingForQuit { for op in outputs.audio { if op.op == .sound { sound.apply(op.payload) } else { midi.apply(op.payload) } } } // LLP 1096 D8, LLP 1125 D7: the voice table's and the MIDI queue's ops, never under the agent's clock
         // Opened once the batch is applied, off this session's window (LLP 1069.006 D3), unless its generation has ended.
         for op in outputs.authentication where !drainingForQuit && !isGuest {
