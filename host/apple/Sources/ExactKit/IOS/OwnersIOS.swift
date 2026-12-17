@@ -61,6 +61,13 @@ extension Presenter {
         return !logicallyWithin(target, dialog)
     }
 
+    package func acceptsNativeText(_ owner: NodeView) -> Bool {
+        owner.presenter === self && views[owner.id] === owner &&
+            !owner.cssVisibilityHidden && owner.props["editable"] != "false" &&
+            !navigation.holdsAgentTargets && !navigation.isInactiveRoute(containing: owner) &&
+            !inertUnderModalDialog(owner) && surface(containing: owner, includingRetiring: false) != nil
+    }
+
     /// Whether `view` is mounted in this session: in its document, or in a
     /// presentation beside it.
     func mounts(_ view: UIView) -> Bool {

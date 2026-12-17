@@ -115,6 +115,7 @@ package protocol NativeModuleHosting: AnyObject {
     #endif
     #if os(iOS) || os(tvOS)
     var observation: [String: Any] { get }
+    func typeText(_ owner: NodeView, _ text: String) -> [String: Any]
     func speaksForItself(_ owner: NodeView) -> Bool
     func declined(_ owner: NodeView, at point: CGPoint, with event: UIEvent?) -> Bool
     func refreshWorldGeometry()
@@ -138,6 +139,9 @@ package protocol NativeModuleHosting: AnyObject {
 
 extension NativeModuleHosting {
     package func tabsHatch(_ controller: AnyObject?, event: UInt32) { tabsHatch(controller, event: event, index: 0) }
+    #if os(iOS) || os(tvOS)
+    package func typeText(_ owner: NodeView, _ text: String) -> [String: Any] { ["error": "no native module"] }
+    #endif
 }
 
 /// No native module: no view, no hatch, nothing in flight.
