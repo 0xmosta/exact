@@ -765,6 +765,7 @@ fn compatibility_with_trust_host(
         .into_iter()
         .find(|p| target.contains(&format!("-{p}")))
         .unwrap_or(platform);
+    let (gpu_surfaces, app_icon) = util::binary_assets(app_dir, manifest, module_platform)?;
     let (data_crate_value, data_crate_replay) = if rust_mode == "off" {
         let named = manifest.rust_data()?.map(|data| data.krate);
         data_crate(app_dir, named.as_deref(), platform, target, host_spec)?
@@ -798,7 +799,7 @@ fn compatibility_with_trust_host(
         // text — so a colour edit does not move the id and a binding edit
         // does. Shaders are assets (1030.000 stage 1); the surface's Rust
         // binds this interface.
-        "gpuSurfaces": gpu_surfaces(app_dir, manifest)?,
+        "gpuSurfaces": gpu_surfaces,
         // @ref LLP 1024 D3/D4 — the roster and the table's ABI: a new tag
         // is a binary change, never a bundle (LLP 1047 D8).
         "nativeModules": match contract::native::roster(manifest)?.tags_on(module_platform) {
@@ -836,6 +837,9 @@ fn compatibility_with_trust_host(
         "store": { "L": store, "acceptedKinds": if binary_only { vec![] } else { kinds } },
         "app": manifest.id,
     });
+    if let Some(icon) = app_icon {
+        inputs["appIcon"] = icon;
+    }
     if matches!(module_platform, "ios" | "android") {
         if let Some(cover) = manifest.json.pointer("/media_session/default_artwork") {
             inputs["capabilities"]["defaultMediaArtwork"] = cover.clone();
@@ -1434,7 +1438,6 @@ pub(crate) fn lockfile(app_dir: &Path) -> Option<PathBuf> {
 
 #[path = "compat_util.rs"]
 mod util;
-use util::gpu_surfaces;
 pub(crate) use util::{canonical, hex};
 
 #[cfg(test)]

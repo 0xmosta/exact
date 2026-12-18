@@ -584,7 +584,7 @@ import { DOCUMENT_UTIS, ownDocumentType, documentTypeProblems, canonicalizeDocum
 import { launchModules, moduleDirectory, moduleRoster } from './launch-modules.mjs';
 export { moduleDirectory } from './launch-modules.mjs';
 import { webManifestAtBase, webCspProblems, webHeadProblems } from './web-head.mjs';
-import { appIconProblems, launchImageProblems, missingMediaArtwork, mediaArtworkProblems, publishedIcons } from './app-icons.mjs';
+import { appIconProblems, artworkChanges, launchImageProblems, mediaArtworkProblems, publishedIcons } from './app-icons.mjs';
 import { claimVariant, resolveVariant, selectedVariant, variantProblems } from './variants.mjs';
 import { REMOVED_DOMAINS, WEB_AUTH_CALLBACK, appleLinkDomains, callbackRoute, authCallbackPath, androidLinkFilters, linkProblems, protocolHandlerProblems, isWebScheme, rawAppleDomains } from './links.mjs';
 export { DOCUMENT_UTIS, WEB_AUTH_CALLBACK, callbackRoute, isWebScheme, ownDocumentType };
@@ -1192,7 +1192,7 @@ export function completeBuild(app, platform, target, graph, messages, roots, env
     else absent.set(nameOf(path), path);
   }
   for (const entry of appleAssetCatalogs) add(resolve(app.dir, entry.path));
-  // The launch screen's picture: its bytes are the binary's, and packaging draws the ones recorded.
+  for (const { src } of Object.values(compat.inputs.appIcon ?? {})) add(resolve(app.dir, src));
   const launchImage = platform === 'ios' ? launchImageInventory(app) : null;
   const picture = platform === 'android' ? app.manifest.host?.android?.launchImage : launchImage;
   for (const src of [picture?.src, picture?.color_scheme_dark?.src, ...(platform === 'windows' ? (app.manifest.icons ?? []).map(i => i.src) : [])]) if (src) add(resolve(app.dir, src), platform === 'windows'); if (platform === 'windows') for (const f of ['scripts/app-icons.mjs', 'host/windows/build.mjs']) add(resolve(ROOT, f));
@@ -1421,7 +1421,7 @@ export function readBuilds(app, env = process.env) {
 export function classifyArtifacts(candidate, cohort, signingKey = null, delivery = candidate?.graph?.artifacts) {
   if (!candidate?.graph?.artifacts || !cohort?.sources || !cohort?.compat?.inputs) return {binary:true,bundle:false,missing:['bake graph: the installed cohort has no authenticated capability receipt'],warnings:[]};
   const have=cohort.compat.inputs;
-  const needsBinary = missingMediaArtwork(have, delivery), missing = [...needsBinary];
+  const needsBinary = artworkChanges(have, candidate.compat?.inputs, delivery), missing = [...needsBinary];
   if(candidate.trust==='production'&&have.store?.L!=='0') {
     if(!signingKey?.public||!Object.hasOwn(have.keys??{},signingKey.id)||have.keys[signingKey.id]!==signingKey.public)missing.push(`envelope: signing key ${signingKey?.id??'(not selected)'} is not carried by this cohort`);
   }

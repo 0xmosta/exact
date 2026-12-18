@@ -402,7 +402,7 @@ pub(crate) fn asset_cards(
         process.stdout.write(JSON.stringify({cards:cards.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0),roots:[...shaderRoots(app),...shaderPreludeFiles(app)],
             family:unbundled.size?held:null}));
     "#;
-    let manifest_json = crate::shader_manifest_json(manifest);
+    let manifest_json = crate::shader_manifest(manifest).to_string();
     let mut command = crate::bun();
     command
         .args(["--input-type=module", "-e", code])

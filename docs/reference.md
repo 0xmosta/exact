@@ -1860,7 +1860,14 @@ its slot. iOS and macOS take the smallest square `maskable`, else `any`, PNG of
 at least 1024 px; iOS, watchOS and tvOS pass over one with transparent pixels,
 and refuse it when no opaque file fits. iOS's dark icon is picked the same way
 from `color_scheme_dark.icons`, and its tinted icon is a square `monochrome`
-PNG, whose alpha iOS draws white on black. The web links each scheme's favicons
+PNG, whose alpha iOS draws white on black.
+
+The iOS and macOS compatibility IDs include the digest of each PNG selected
+for the primary app icon. Replacing one at the same path requires a new
+binary. If the installed binary records only the paths, ship a binary with
+the digests before sending further updates.
+
+The web links each scheme's favicons
 (the smallest square raster of at least 32 px, then an SVG when there is one)
 and an Apple touch icon (the smallest opaque square PNG of at least 180 px, else
 the largest). Android centres a square `maskable` PNG of at least 432 px at 82.5 dp on
