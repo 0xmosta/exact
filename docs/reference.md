@@ -3133,9 +3133,10 @@ repo cannot build (such as `windows`) refuses a deploy that does not name
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
 when the files it reads differ from that commit. Files Git ignores count as
 source too. The snapshot leaves out build outputs such as `target/`,
-`node_modules/`, and `dist/` at their build roots, generated workspaces
-under `.exact/`, and run records such as `app.contract.d.ts` and logs under
-`.exact/`. It also leaves out the repository's nested linked Git worktrees and untracked
+`node_modules/`, and `dist/` at their build roots, along with generated
+workspaces and logs under `.exact/`. It skips `app.contract.d.ts` beside
+`app.contract` unless the Git index or `HEAD` tracks it. A tracked declaration
+counts as source. The snapshot also omits nested linked Git worktrees and untracked
 entries under `.claude/worktrees/`. You can deploy from a worktree. Relative
 dependency paths through a symlink beside it are staged when they lead to
 captured source.
