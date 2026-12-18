@@ -2527,14 +2527,16 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 ## Websites
 
-- **A photo that should fly between two pages stays put while the page beneath is
-  mounted.** On the web as natively, a `sharedElement` name pairs only when the leaver is
-  destroyed and the arriver created in one commit. A site that keeps every stack entry's
-  content (`for e in t.stack`) destroys nothing on a push. Keep each route's `navigationKey`
-  column mounted (the host's Back needs the route beneath) and put its content under
-  `if inApp or e.id == top(nav).id`: in a browser the card leaves as the product arrives, and
-  `shared.js` runs a view transition. A Back or Forward flies too, unless the browser
-  animated it itself (`hasUAVisualTransition`: a phone browser's swipe back can).
+- **Keep both routes mounted for a shared element on the web.** On the JS target,
+  browsers with View Transitions animate a push or pop when exactly one visible element
+  on each route has the same `sharedElement` name (LLP 1013.004). A stack such as
+  `for e in stack(nav)` keeps scroll positions and local state. The pair uses the
+  arriving element’s `-exact-layout-transition`, then the leaving element’s, or 320 ms
+  if neither supplies a curve. It can run alongside a route entrance or exit.
+  Sheets, `navigationSource` zooms, explicit route cuts (`animation="none"`), reduced
+  motion and traversals the browser animates itself skip the flight. If a commit
+  replaces the element itself, as in the Flight demo, an explicit layout curve can
+  still animate that replacement across a route cut.
 
 - **A parameterized page is absent from a static build unless its route lists its
   pages.** Declare it with `render=build pages=productPages()`. The source returns
