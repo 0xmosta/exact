@@ -1043,6 +1043,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                     }
                     boot_phase("composition-ready");
                 }
+                p.set_wakelock(crate::wakelock::handler());
                 p.host_mut().runner_mut().set_row_reuse(true);
                 if let Some(scale) = self.appearance.text_scale() {
                     if let Some(error) = p.set_text_scale(scale) {

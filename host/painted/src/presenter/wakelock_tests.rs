@@ -1,6 +1,4 @@
-//! `wakelock="screen"` (LLP 1125 D11): with a shell (Android's reader) a
-//! statement told when it changes and anew to a reader made again; with
-//! none, one journal line.
+//! Screen wake lock delivery to the shell, a window, or a headless host (LLP 1125 D11).
 use super::*;
 
 const APP: &str = r#"component App
@@ -94,6 +92,40 @@ fn a_host_with_no_shell_journals_it_once() {
     assert_eq!(said, 1, "{journal:?}");
     p.tell_shell();
     assert_eq!(p.take_requests(), None);
+}
+
+#[test]
+fn the_window_tracks_holders_without_a_draw() {
+    let mut p = boot();
+    let changes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = changes.clone();
+    p.set_wakelock(move |held| {
+        seen.borrow_mut().push(held);
+        Ok(())
+    });
+    p.run_commands(|| ());
+    p.run_commands(|| ());
+    assert_eq!(*changes.borrow(), [true]);
+    tap(&mut p, "hide");
+    tap(&mut p, "flip");
+    tap(&mut p, "flip");
+    assert_eq!(*changes.borrow(), [true, false]);
+    tap(&mut p, "hide");
+    assert_eq!(*changes.borrow(), [true, false, true]);
+    assert_eq!(unavailable(&p), 0);
+}
+
+#[test]
+fn the_window_reports_a_refusal_once_and_retries_on_the_next_hold() {
+    let mut p = boot();
+    p.set_wakelock(|held| if held { Err("refused".into()) } else { Ok(()) });
+    p.run_commands(|| ());
+    p.run_commands(|| ());
+    assert_eq!(unavailable(&p), 1);
+    tap(&mut p, "flip");
+    assert_eq!(unavailable(&p), 1);
+    tap(&mut p, "flip");
+    assert_eq!(unavailable(&p), 2);
 }
 
 fn unavailable(p: &Presenter<()>) -> usize {
