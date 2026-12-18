@@ -8766,6 +8766,11 @@ links no launch parts, so it sends no Observe data. These settings are optional:
   feedback.
 - `dispatchingEnabled`: `false` sends nothing.
 - `dispatchInDebug`: a development build sends nothing unless this is `true`.
+- `redact` (default `false`) keeps automatic timings and route patterns while
+  omitting URLs, parameter values, view labels, error text and free-form stacks
+  before storage. Event names, custom attributes and feedback IDs still pass
+  through. Log bodies, error messages and message-only feedback in the examples
+  below require the default setting. With redaction on, feedback needs a rating.
 
 Observe groups the data by app version and build number. An iOS or Android
 build reports the `EXACT_VERSION` and `EXACT_BUILD_NUMBER` it was built with

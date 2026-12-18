@@ -127,3 +127,82 @@ always('appends and a send\'s removal take the edit lock, so no tab saves over a
   expect(stored()).toEqual(['c']);
   expect(posted).toEqual(['a', 'b']);
 });
+
+test('redaction protects the shared queue and requests whichever tab sends first', async () => {
+  const fixture = await Bun.file(join(import.meta.dir, 'wire.json')).json();
+  const scripts = {
+    '/service.js': service,
+    '/marks.js': readFileSync(join(import.meta.dir, '../../../host/web-js/marks.js'), 'utf8'),
+    '/held.js': readFileSync(join(import.meta.dir, '../../../host/web-js/held.js'), 'utf8'),
+    '/rt.js': `export const inflight = {n: 0}, Resources = [], clock = {timers: []}, After = [], Hosts = {}, Adopted = false;
+      export const Routes = [{pattern: '/entry/:id'}, {notfound: true}];
+      export const routeAt = url => url.includes('/old') ? 1 : 0, pageHistory = () => null, busy = () => [];`,
+    '/writer.js': `import { start as create } from './service.js';
+      export const start = config => window.writer = create(config);`,
+  };
+  browser = await suiteBrowser();
+  for (const redact of [false, true]) {
+    const context = await browser.newContext();
+    const requests = [];
+    await context.addCookies([{ url: 'https://fixture.invalid', name: 'record', value: 'q-42' }]);
+    await context.route('**/*', async route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      if (req.method() === 'POST') {
+        requests.push({ url: req.url(), headers: await req.allHeaders(), body: req.postDataJSON() });
+        return route.fulfill({ status: 200, body: '' });
+      }
+      return scripts[path] ? route.fulfill({ contentType: 'text/javascript', body: scripts[path] })
+        : route.fulfill({ contentType: 'text/html', body: '<div id="exact-root">Ready</div>' });
+    });
+    const open = async () => {
+      const tab = await context.newPage();
+      await tab.goto('https://fixture.invalid/entry/e-123/old?q=q-42');
+      await tab.evaluate(key => {
+        window.config = { projectId: 'p', endpoint: location.origin, 'app.CFBundleIdentifier': 'com.example.tabs' };
+        window.queue = () => JSON.parse(localStorage.getItem(key));
+        // Only the explicit background flush sends.
+        const timer = window.setTimeout;
+        window.setTimeout = (f, ms, ...args) => ms === 5000 ? 0 : timer(f, ms, ...args);
+      }, KEY);
+      return tab;
+    };
+    const writer = await open(), other = await open();
+    await other.evaluate(async () => { window.reader = (await import('/service.js')).start(config); });
+    await writer.evaluate(async () => {
+      (await import('/marks.js')).install([{ name: 'observe', url: '/writer.js', config: { ...config, redact: true } }]).mounted();
+    });
+    await writer.waitForFunction(() => window.writer && queue().metrics.length >= 4);
+    await writer.evaluate(events => {
+      for (const e of events) writer.event({ ...e, wall: Date.now() });
+      Promise.reject(Object.assign(new Error('e-789'), { name: 'EXC_872', stack: 'raw-stack row-c15 row-i25 row-b72' }));
+    }, fixture.redaction);
+    await other.waitForFunction(() => queue().logs.filter(r => r.name === 'js.exception').length === 3);
+    const stored = await other.evaluate(() => queue());
+    if (redact) {
+      await other.evaluate(() => {
+        reader.event({ kind: 'app.error', message: 'legacy', stack: 'raw-stack', wall: Date.now() });
+        reader.event({ kind: 'navigation', name: 'tti', value: 1, route: '/legacy', wall: Date.now() });
+      });
+      await writer.waitForFunction(() => JSON.stringify(queue()).includes('legacy'));
+    }
+    const empty = () => !queue().metrics.length && !queue().logs.length;
+    for (const tab of redact ? [writer, other] : [other, writer]) {
+      await tab.evaluate(() => (window.writer ?? window.reader).background());
+      await (tab === writer ? other : writer).waitForFunction(empty);
+    }
+    await context.close();
+    expect(requests).toHaveLength(2);
+    for (const data of [stored, ...requests]) {
+      const text = JSON.stringify(data);
+      expect(fixture.markers.filter(m => text.includes(m))).toEqual([]);
+      expect(text).not.toMatch(/SIG31|messageOnly|legacy|raw-stack/);
+    }
+    for (const r of requests) expect(r.headers.referer).toBeUndefined();
+    const records = requests[1].body.resourceLogs.flatMap(r => r.scopeLogs[0].logRecords);
+    expect(records).toHaveLength(5);
+    expect([...stored.logs, ...records].every(r => !('body' in r))).toBe(true);
+    for (const text of [JSON.stringify(stored), JSON.stringify(requests)]) {
+      for (const kept of ['/entry/:id', '(not found)', 'chosen', 'gold', 'rated', 'expo.feedback.rating']) expect(text).toContain(kept);
+    }
+  }
+}, 30_000);

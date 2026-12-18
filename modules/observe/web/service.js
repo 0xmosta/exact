@@ -122,8 +122,29 @@ export function start(config, { boot = 0 } = {}) {
   update(() => {});
   let globals = {}, gate = { after: 0, failures: 0 }, sending = false, timer = null, launchRoute = null, navigated = false;
   const params = extra => ({ ...globals, ...extra });
-  const metric = (category, name, value, wall, route, p) => { update(q => q.metrics.push({ session, time: wall / 1000, category, name, value, route, params: JSON.stringify(p) })); schedule(); };
-  const log = (severity, name, body, attributes, dropped, wall) => { update(q => q.logs.push({ session, time: wall / 1000, severity, name, body, attributes, dropped })); schedule(); };
+  const redact = config.redact === true;
+  function enqueue(signal, row) {
+    if (redact) row.redaction = 1;
+    update(q => q[signal].push(row));
+    schedule();
+  }
+  function metric(category, name, value, wall, route, p) {
+    if (redact && (!NAMES[`${category}/${name}`] || !Number.isFinite(value))) return;
+    enqueue('metrics', { session, time: wall / 1000, category, name, value, route, params: JSON.stringify(p) });
+  }
+  function log(severity, name, body, attributes, dropped, wall) {
+    enqueue('logs', { session, time: wall / 1000, severity, name, body: redact ? undefined : body, attributes, dropped });
+  }
+  function navigation(e, launch) {
+    const route = redact && (e.notfound || !e.route) ? '(not found)' : e.route;
+    const p = params({ isAppLaunch: launch, routeParams: redact ? {} : e.routeParams ?? {}, url: redact ? undefined : e.url });
+    if (launch) p['exact.nav.anchor'] = 'activation';
+    else if (redact) {
+      if (['input', 'program'].includes(e['exact.nav.cause'])) p['exact.nav.cause'] = e['exact.nav.cause'];
+      if (e['exact.present.method'] === 'raf') p['exact.present.method'] = 'raf';
+    } else for (const k of Object.keys(e)) if (k.startsWith('exact.')) p[k] = e[k];
+    return { route, p };
+  }
 
   // When a startup metric ended, in ms: the event's wall less the time from its end mark to
   // `reported`, the mark at which the host recorded the event (service.rs `startup_time`).
@@ -131,16 +152,21 @@ export function start(config, { boot = 0 } = {}) {
   const startupTime = (m, name, wall) => m[STARTUP_END[name]] !== undefined && m.reported !== undefined ? wall - Math.max(0, m.reported - m[STARTUP_END[name]]) : wall;
   function startup(e) {
     const m = e.marks ?? {}, from = m.activation ?? 0;
-    const common = { 'exact.present.method': e.presentMethod ?? 'raf', 'exact.since_process_start.ttr': m.present !== undefined ? (m.present - from) / 1000 : undefined };
+    const method = e.presentMethod ?? 'raf';
+    const common = { 'exact.present.method': !redact || ['raf', 'raf_served', 'paint', 'served_fcp', 'element'].includes(method) ? method : undefined, 'exact.since_process_start.ttr': m.present !== undefined ? (m.present - from) / 1000 : undefined };
     for (const [name, value] of Object.entries(e.metrics ?? {})) {
       const p = params(common);
-      if (name === 'timeToInteractive') { p['exact.tti.reason'] = e.tti; if (e.trace?.length) p['exact.tti.trace'] = e.trace.join(' → '); Object.assign(p, device()); }
+      if (name === 'timeToInteractive') {
+        if (!redact || ['settled', 'declared', 'failed'].includes(e.tti)) p['exact.tti.reason'] = e.tti;
+        if (!redact && e.trace?.length) p['exact.tti.trace'] = e.trace.join(' → ');
+        Object.assign(p, device());
+      }
       metric('appStartup', name, value, startupTime(m, name, e.wall), undefined, p);
     }
     if (launchRoute && m.present !== undefined) {
-      const p = params({ isAppLaunch: true, routeParams: launchRoute.routeParams ?? {}, url: launchRoute.url, 'exact.nav.anchor': 'activation' });
-      metric('navigation', 'cold_ttr', (m.present - from) / 1000, e.wall, launchRoute.route, p);
-      if (m.interactive !== undefined && e.metrics?.timeToInteractive !== undefined && !navigated) metric('navigation', 'tti', (m.interactive - from) / 1000, e.wall, launchRoute.route, p);
+      const { route, p } = navigation(launchRoute, true);
+      metric('navigation', 'cold_ttr', (m.present - from) / 1000, e.wall, route, p);
+      if (m.interactive !== undefined && e.metrics?.timeToInteractive !== undefined && !navigated) metric('navigation', 'tti', (m.interactive - from) / 1000, e.wall, route, p);
     }
   }
   function device() {
@@ -177,11 +203,23 @@ export function start(config, { boot = 0 } = {}) {
       const attrs = [stringAttr('session.id', r.session), stringAttr('event.name', r.name)];
       let dropped = r.dropped ?? 0;
       for (const k of Object.keys(r.attributes ?? {}).sort()) { const v = anyValue(r.attributes[k]); if (v) attrs.push({ key: k, value: v }); else dropped++; }
-      const rec = { timeUnixNano: nanos(r.time), observedTimeUnixNano: nanos(r.time), severityNumber: SEVERITY[r.severity] ?? 9, severityText: r.severity.toUpperCase(), body: { stringValue: r.body ?? '' }, attributes: attrs };
+      const rec = { timeUnixNano: nanos(r.time), observedTimeUnixNano: nanos(r.time), severityNumber: SEVERITY[r.severity] ?? 9, severityText: r.severity.toUpperCase(), body: r.redaction === 1 ? undefined : { stringValue: r.body ?? '' }, attributes: attrs };
       if (dropped) rec.droppedAttributesCount = dropped;
       (by[r.session] ??= []).push(rec);
     }
     return envelope(sessions, by, 'resourceLogs', 'scopeLogs', 'logRecords');
+  }
+
+  function error(e) {
+    let type = e.type ?? 'Error', source = e.source ?? 'reportedByUser';
+    if (redact) {
+      if (!['TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError',
+        'UnhandledRejection', 'ContractError', 'AbortError'].includes(type)) type = 'Error';
+      if (source !== 'global') source = 'reportedByUser';
+    }
+    log('error', 'js.exception', undefined, { 'expo.error.source': source, 'expo.error.is_fatal': false,
+      'exception.type': type, 'exception.message': redact ? type : e.message ?? '',
+      ...(!redact && e.stack ? { 'exception.stacktrace': e.stack } : {}) }, 0, e.wall);
   }
 
   const inSample = () => uniform(clientId) < Math.min(Math.max(config.sampleRate ?? 1, 0), 1);
@@ -198,14 +236,22 @@ export function start(config, { boot = 0 } = {}) {
       // With `only`, just the rows of that name: another tab may add others during a fetch.
       const q = load(), rows = (only ? q[signal].filter(r => r.name === only) : q[signal]).slice(0, limit);
       if (!rows.length) return;
-      const body = JSON.stringify(signal === 'metrics' ? metricsBody(rows, q.sessions) : logsBody(rows, q.sessions));
+      // Earlier writers mixed automatic fields with custom attributes. Their origin is lost.
+      const out = redact ? rows.filter(r => r.redaction === 1) : rows;
+      if (!out.length) {
+        await update(q => { q[signal] = without(q[signal], rows); });
+        continue;
+      }
+      const body = JSON.stringify(signal === 'metrics' ? metricsBody(out, q.sessions) : logsBody(out, q.sessions));
       if (keepalive && body.length > budget) {
         if (rows.length > 1) { limit = rows.length >> 1; continue; }
         return; // Keep a row over the JSON-length budget for a normal fetch
       }
       let status = null, retry = null;
       try {
-        const r = await fetch(url, { method: 'POST', body, keepalive, headers: { 'Content-Type': 'application/json', 'Expo-AppMetrics-Skip': '1' } });
+        // Even a tab with default settings can drain a protected tab's rows.
+        const privacy = redact || out.some(r => r.redaction === 1) ? { referrerPolicy: 'no-referrer', credentials: 'omit' } : {};
+        const r = await fetch(url, { method: 'POST', body, keepalive, ...privacy, headers: { 'Content-Type': 'application/json', 'Expo-AppMetrics-Skip': '1' } });
         status = r.status; retry = r.headers.get('Retry-After');
       } catch {}
       if (keepalive) budget -= body.length;
@@ -254,25 +300,30 @@ export function start(config, { boot = 0 } = {}) {
       switch (e.kind) {
         case 'startup': startup(e); break;
         case 'navigation.launch': launchRoute = e; break;
-        case 'navigation': navigated = true; metric('navigation', e.name, e.value, e.wall, e.route, params({ isAppLaunch: false, routeParams: e.routeParams ?? {}, url: e.url, ...Object.fromEntries(Object.entries(e).filter(([k]) => k.startsWith('exact.'))) })); break;
+        case 'navigation': {
+          navigated = true;
+          const { route, p } = navigation(e, false);
+          metric('navigation', e.name, e.value, e.wall, route, p);
+          break;
+        }
         case 'app.attributes': globals = rulesAttributes(e.attributes).kept; break;
         case 'app.event': {
           const name = rulesName(e.name); if (!name) break;
           const a = rulesAttributes(e.attributes);
           const attrs = { ...globals, ...a.kept };
-          if (e.displayName?.trim()) attrs['expo.log.display_name'] = truncate(e.displayName.trim(), 128);
+          if (!redact && e.displayName?.trim()) attrs['expo.log.display_name'] = truncate(e.displayName.trim(), 128);
           log(SEVERITY[e.severity] ? e.severity : 'info', name, e.body == null ? undefined : truncate(String(e.body), 4096), attrs, a.dropped, e.wall);
           break;
         }
         case 'app.feedback': {
-          const f = rulesFeedback(e); if (!f) break;
+          const f = rulesFeedback(e); if (!f || (redact && !f.rating)) break;
           const a = rulesAttributes(e.attributes);
           const attrs = { ...globals, ...a.kept, 'expo.feedback.id': f.id };
           if (f.rating) Object.assign(attrs, { 'expo.feedback.rating': f.rating.value, 'expo.feedback.scale.min': f.rating.min, 'expo.feedback.scale.max': f.rating.max });
           log('info', 'expo.feedback', f.message === undefined ? undefined : truncate(f.message, 4096), attrs, a.dropped, e.wall);
           break;
         }
-        case 'app.error': log('error', 'js.exception', undefined, { 'expo.error.source': e.source ?? 'reportedByUser', 'expo.error.is_fatal': false, 'exception.type': e.type ?? 'Error', 'exception.message': e.message ?? '', ...(e.stack ? { 'exception.stacktrace': e.stack } : {}) }, 0, e.wall); break;
+        case 'app.error': error(e); break;
       }
     },
     background() { return dispatch(true); },

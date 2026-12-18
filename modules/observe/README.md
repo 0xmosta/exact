@@ -17,10 +17,22 @@ These settings are optional:
 - `sampleRate` (0–1, decided per install). An install outside the sample sends only feedback;
 - `dispatchingEnabled`;
 - `dispatchInDebug`. A development build sends nothing unless this is true.
+- `redact` (default `false`) limits what Observe records automatically. See [Redaction](#redaction).
 
 On Apple, the launch part installs the crash handlers (below), starts a network-path monitor and enables battery monitoring on iOS. Its deferred service loads after startup; a direct native query can load it on demand.
 
 Android reports its OS version, device model, and the APK's `versionName` and `versionCode` as the app version and build number. Linux and the web report `app.json`'s `version` and no build number. Android's launch-module interface does not expose battery or connectivity facts, so those attributes are omitted.
+
+## Redaction
+
+Set `"redact": true` inside `moduleConfig.observe` when a URL, view label or error can identify a record in your app.
+
+- Observe keeps timings, declared route patterns such as `/entry/:id` and fixed categories. An unmatched route becomes `(not found)`. It omits URLs, route parameter values, boot labels and the TTI trace, changes and item names. Web requests omit the referrer and credentials.
+- Errors keep a standard error type or become `Error`. Native reports keep numeric signal and exception information. Android exceptions become `NativeCrash`. Apple records a panic as an abort without writing a panic note. MetricKit frames keep only a binary UUID and a nonnegative offset. Observe omits exception text, source locations, symbols and Android stack strings.
+- **The app still chooses what to send.** Event names, custom attributes (including `observeAttributes`) and feedback IDs pass through. Keep personal data out of them. App, build, device, installation and session metadata still identify reports.
+- Observe omits log bodies and display names. Feedback needs a rating and keeps its scale, ID and any attributes.
+
+Observe applies these rules before writing a shared queue or pending crash file. A later diagnostic respects the crashed session's setting. A sender with redaction enabled skips rows from writers that did not mark them as protected. Changing this setting does not erase older local history or protect data another build collects with redaction off.
 
 ## Metrics
 
@@ -51,7 +63,7 @@ These don't hold TTI:
 
 Work that starts when a frame is presented, such as a task on `page.presented` that runs a splash's `after(ms)`, holds TTI on Apple, Android and Linux. On the web, TTI can settle before the page learns it was presented, so that work may not hold it.
 
-The TTI metric carries `exact.tti.trace`, which lists what was outstanding over time, in ms from process start.
+With the default `redact: false`, the TTI metric carries `exact.tti.trace`, which lists what was outstanding over time, in ms from process start.
 
 ## Custom events
 
@@ -61,7 +73,7 @@ observeAttributes(Tier(tier="pro"))   // merged into every later event
 observeError("cart unavailable", "CartError")
 ```
 
-The attributes are a shape constructed in place. These follow Observe's rules:
+The message and custom type in the `observeError` example require the default `redact: false`. Construct the attribute shape in place. Observe applies these rules.
 
 - an event name is 1–256 characters and doesn't start with `expo.`;
 - keys starting with `expo.` and the keys `session.id` and `event.name` are dropped;
@@ -79,6 +91,8 @@ On Linux and Android, the processes of an app share one queue file; each changes
 
 A crash is stored at the next launch as a fatal `native.exception` log (`expo.error.source` `nativeCrash`), for the session and build that crashed, and sent with the other rows. A session sends at most one crash; a later record of the same crash adds nothing.
 
+The crash text and full stacks described below require the default `redact: false`.
+
 | Host | Captures | `exception.type` | `exception.message` | `exception.stacktrace` |
 |---|---|---|---|---|
 | iOS and macOS | a fatal signal or a Rust panic, then MetricKit's crash diagnostic | `panic`, the signal (`SIGSEGV`), an Objective-C exception's name, or `NativeCrash` when a diagnostic names neither | the panic's message, else the termination reason and the exception's message, else `fatal signal <n>` | MetricKit's frames as `<binary> + <offset>`, with `expo.crash.binary_uuids` |
@@ -93,6 +107,8 @@ On Apple, the signal record is written at the crash, in the app's Application Su
 On Android, the exception handler chains to the one installed before it, normally Android's, which shows the crash dialog. A native signal comes from `ApplicationExitInfo` at the next launch, matched to its session by process ID and name. A native crash before the first frame is not reported, and a process with only widgets records nothing. Release frames name R8's map ID, `(r8-map-id-<id>:<line>)`. The build's `mapping.txt` is in `outputs/mapping/release/` under the app's Android build directory, `target/android/app/` in the app's directory (`host/android/app/build/<app>/` of the Exact checkout for an app under its `apps/`), and the next build replaces it, so keep it with the release to map these frames back.
 
 ## Feedback
+
+Sending a message requires the default `redact: false`. With redaction on, only the two rated examples send feedback, and both omit the message.
 
 ```
 observeFeedback("checkout", message)                      // a message only
