@@ -6279,14 +6279,21 @@ or both, each with its own strings key (LLP 1069.008.000):
   other borrowing its text, which iOS never shows), and the
   `com.apple.developer.healthkit` entitlement in the signature, on a
   simulator too.
+- `device.health-background`, beside `device.health-read`, signs
+  `com.apple.developer.healthkit.background-delivery` on iOS, which
+  HealthKit's `enableBackgroundDelivery` needs. The line names no purpose
+  and writes no key. Without `device.health-read` it is refused
+  (`grant-needs`). macOS, tvOS, Android and the other hosts get nothing
+  for it.
 - macOS gets the two keys and no entitlement (it is restricted there, and a
   development build carrying it does not launch), so a module should treat
   a Mac's request as unavailable. tvOS, the web, Linux and Windows get
   nothing.
 - A phone build needs a development profile for the app's own id with
-  HealthKit turned on. A team wildcard never allows it, and the build
-  refuses (`grant-device-profile`) rather than sign one that fails at its
-  first request.
+  HealthKit turned on, one that allows each entitlement the grants sign. A
+  team wildcard never allows them, and the build refuses
+  (`grant-device-profile`) rather than sign one that fails at its first
+  request.
 - An app with a Health grant keeps across launches only the answers of
   resources its author marks `keep` (`resource summary = readSummary() as
   shape Summary keep`), the author's word that they hold no Health data.
