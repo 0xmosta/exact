@@ -164,3 +164,36 @@ impl Drop for TempDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// Run a test with private picker roots and storage, even when the user's home is read-only.
+#[cfg(test)]
+pub(crate) fn own_process() -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    const CHILD: &str = "EXACT_APPLE_OWN_PROCESS_TEST";
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return true;
+    }
+    let path = std::env::temp_dir().join(format!(
+        "exact-apple-{}-{:?}",
+        std::process::id(),
+        thread.id()
+    ));
+    std::fs::create_dir(&path).unwrap();
+    let home = TempDir(path);
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name])
+        .env(CHILD, name)
+        .env("HOME", &*home)
+        .env_remove("EXACT_AGENT")
+        .env_remove("EXACT_STORE")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && out.contains("1 passed"),
+        "{out}{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    false
+}

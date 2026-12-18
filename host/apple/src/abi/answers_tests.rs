@@ -132,29 +132,7 @@ fn each_production_export_answers_as_the_dispatcher() {
 fn the_share_export_opens_a_granted_app_file_for_a_drag() {
     use std::io::Read;
     use std::os::fd::FromRawFd;
-    const CHILD: &str = "EXACT_SHARE_OPEN_EXPORT_TEST";
-    if std::env::var_os(CHILD).is_none() {
-        let home = crate::TempDir(
-            std::env::temp_dir().join(format!("exact-share-open-{}", std::process::id())),
-        );
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "abi::answers::tests::the_share_export_opens_a_granted_app_file_for_a_drag",
-            ])
-            .env(CHILD, "1")
-            .env("HOME", &*home)
-            .env_remove("EXACT_AGENT")
-            .output()
-            .unwrap();
-        let out = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && out.contains("1 passed"),
-            "{out}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    if !crate::own_process() {
         return;
     }
     #[derive(Clone, Default)]
