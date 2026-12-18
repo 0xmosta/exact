@@ -920,8 +920,7 @@ function appBarBack(nav, routes, index, shown, headerFact, bar) {
   const headerShown = !!headerFact, route = routes[index], { header, pushed, control, inShownHeader } = bar;
   // A header iOS makes no bar of draws Back where its Back control does not show, as the settled marks leave it (iOS draws it either way)
   const items = bar.items !== undefined ? bar.items : headerShown && shown ? barItems(route, header) : null;
-  const drawn = pushed && !(inShownHeader && header.contains(control.closest(authored))) && (!inShownHeader || !!items || !control.checkVisibility({ visibilityProperty: true }));
-  // a control its author wrote `appearance: none` on, or an item holding it, is their Back, with no bar's beside it (iOS's `authoredBack`)
+  const drawn = pushed && (!inShownHeader || !!items || !control.checkVisibility({ visibilityProperty: true }));
   if (shown) {
     header.toggleAttribute("data-exact-bar", !!items);
   }
@@ -985,8 +984,10 @@ function settleBar(nav, routes, index, found, headerShown) {
   // Any column standing right beside its predecessor draws no Back (LLP 1116.004 D1, LLP 1127 D1): the column beside it is its way back. In 2-column middle+detail mode (`leadingStart = 1`), the middle column keeps Back to reach the hidden root; a deeper detail a row pushed has no bar Back either, keeping its authored control.
   const split = found.width > 0;
   const besidePredecessor = split && index > found.leadingStart && index <= found.leadingEnd + 1;
-  const first = barred && besidePredecessor, pushed = barred && !(besidePredecessor || (split && index > found.leadingEnd && SPLITS && hasRowOwner(route)));
-  const control = pushed || first ? backControl(nav, route) : null, inShownHeader = headerShown && !!control && header.contains(control) && !header.contains(control.closest("[popover], dialog"));
+  const first = barred && besidePredecessor, above = barred && !(besidePredecessor || (split && index > found.leadingEnd && SPLITS && hasRowOwner(route)));
+  const control = above || first ? backControl(nav, route) : null, inShownHeader = headerShown && !!control && header.contains(control) && !header.contains(control.closest("[popover], dialog"));
+  // On a pushed route, `appearance: none` on Back or its item leaves the author in charge of drawing it.
+  const pushed = above && !(inShownHeader && header.contains(control.closest(authored)));
   const items = inShownHeader ? barItems(route, header) : undefined, held = !!items?.includes(control);
   // The bar's Back stands for a held control where the header has that Back or a shadow root free to hold it
   const drawable = !!header.shadowRoot?.querySelector("button[part=\"back\"]") || !header.shadowRoot && !!header.attachShadow;
