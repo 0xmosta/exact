@@ -1,12 +1,5 @@
-// Observe's web service, loaded by the host's marks.js after startup. It queues journal
-// events as Observe rows in localStorage until the server accepts them, and sends them
-// in expo-observe's OTLP/JSON with its retry rules.
-// Every tab of the app shares the stored queue. A tab adds its rows to what is stored, and
-// sends while holding a Web Lock named for the queue, so one tab at a time sends and each
-// row is sent once (https://w3c.github.io/web-locks/). Each change to the stored queue, an
-// append or a send's removal, holds a second lock, so tabs in other processes do not save
-// over each other's changes (localStorage makes each getItem and setItem atomic, not the
-// pair) and an append never waits on a send's fetch.
+// The host's marks.js loads Observe after startup. It sends journal events
+// as OTLP/JSON with expo-observe's retry rules.
 // On page hide it flushes with fetch(keepalive), limiting each signal's JSON length
 // to 60 * 1024 UTF-16 code units. The browser's shared byte limit may still reject
 // a request; those rows stay queued for retry.
@@ -92,6 +85,59 @@ function without(stored, sent) {
   });
 }
 
+// A waiting renderer can still see stale localStorage when it gets the send lock.
+// Commit the removal in IndexedDB before releasing the lock. No transaction
+// spans a fetch, so other tabs can append while the request is in flight.
+function queueStore(key) {
+  const local = () => {
+    const empty = { sessions: {}, metrics: [], logs: [] };
+    try { return JSON.parse(localStorage.getItem(key)) ?? empty; } catch { return empty; }
+  };
+  const fallback = async change => {
+    if (!change) return local();
+    const edit = () => {
+      const q = local();
+      change(q);
+      localStorage.setItem(key, JSON.stringify(q));
+      return q;
+    };
+    return navigator.locks ? navigator.locks.request(`${key}:edit`, edit) : edit();
+  };
+  if (typeof indexedDB === 'undefined') return fallback;
+  const opening = new Promise((resolve, reject) => {
+    const request = indexedDB.open('exact-observe', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('queues');
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    request.onerror = () => reject(request.error);
+  }).catch(() => null);
+  return async change => {
+    const db = await opening;
+    if (!db) return fallback(change);
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('queues', change ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('queues'), read = store.get(key);
+      let q;
+      read.onsuccess = () => {
+        q = read.result === undefined ? local() : JSON.parse(read.result);
+        if (change) {
+          change(q);
+          store.put(JSON.stringify(q), key);
+        }
+      };
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => {
+        // The first commit takes over any rows left by an earlier release.
+        resolve(q);
+        if (change && read.result === undefined) localStorage.removeItem(key);
+      };
+    });
+  };
+}
+
 export function start(config, { boot = 0 } = {}) {
   const key = `exact-observe:${config['app.CFBundleIdentifier'] ?? location.host}`;
   const clientId = localStorage.getItem('expo.eas-client-id') ?? uuid();
@@ -102,30 +148,25 @@ export function start(config, { boot = 0 } = {}) {
     appIdentifier: config['app.CFBundleIdentifier'], appName: config['app.CFBundleName'], appVersion: config['app.CFBundleShortVersionString'],
     environment: config.environment ?? (config['fact.development'] ? 'development' : 'production'),
   };
-  const load = () => (() => { try { return JSON.parse(localStorage.getItem(key)); } catch {} })() ?? { sessions: {}, metrics: [], logs: [] };
-  const save = q => {
+  const queue = queueStore(key);
+  // Another tab can prune this session's metadata while it has no queued rows.
+  const update = change => queue(q => {
+    q.sessions[session] = meta;
+    change(q);
     q.metrics = q.metrics.slice(-MAX_ROWS); q.logs = q.logs.slice(-MAX_ROWS);
     const live = new Set([session, ...q.metrics.map(r => r.session), ...q.logs.map(r => r.session)]);
     for (const id of Object.keys(q.sessions)) {
       if (!live.has(id)) { delete q.sessions[id]; }
     }
-    try { localStorage.setItem(key, JSON.stringify(q)); } catch {}
-  };
-  // A read-modify-write of the stored queue, under the edit lock where there are Web Locks;
-  // it resolves once saved. The session's metadata goes with each change, since another
-  // tab's save drops it while this session has no queued rows.
-  const update = change => {
-    const edit = () => { const q = load(); q.sessions[session] = meta; change(q); save(q); };
-    return navigator.locks ? navigator.locks.request(`${key}:edit`, edit) : edit();
-  };
-  const queued = () => { const q = load(); return q.metrics.length > 0 || q.logs.length > 0; };
-  update(() => {});
+  });
+  const storageError = () => console.warn('observe: could not save the event queue');
+  update(() => {}).catch(storageError);
   let globals = {}, gate = { after: 0, failures: 0 }, sending = false, timer = null, launchRoute = null, navigated = false;
   const params = extra => ({ ...globals, ...extra });
   const redact = config.redact === true;
   function enqueue(signal, row) {
     if (redact) row.redaction = 1;
-    update(q => q[signal].push(row));
+    update(q => q[signal].push(row)).catch(storageError);
     schedule();
   }
   function metric(category, name, value, wall, route, p) {
@@ -229,23 +270,23 @@ export function start(config, { boot = 0 } = {}) {
 
   /** Sends one signal's rows chunk by chunk, as expo-observe's `DispatchLoop.swift` does.
    * With `keepalive`, it also stops at the per-signal JSON-length budget. */
-  async function send(signal, url, keepalive, only) {
-    if (Date.now() < gate.after) return;
+  async function send(q, signal, url, keepalive, only) {
+    if (Date.now() < gate.after) return q;
     let limit = CHUNK, budget = KEEPALIVE_BUDGET;
     for (;;) {
       // With `only`, just the rows of that name: another tab may add others during a fetch.
-      const q = load(), rows = (only ? q[signal].filter(r => r.name === only) : q[signal]).slice(0, limit);
-      if (!rows.length) return;
+      const rows = (only ? q[signal].filter(r => r.name === only) : q[signal]).slice(0, limit);
+      if (!rows.length) return q;
       // Earlier writers mixed automatic fields with custom attributes. Their origin is lost.
       const out = redact ? rows.filter(r => r.redaction === 1) : rows;
       if (!out.length) {
-        await update(q => { q[signal] = without(q[signal], rows); });
+        q = await update(stored => { stored[signal] = without(stored[signal], rows); });
         continue;
       }
       const body = JSON.stringify(signal === 'metrics' ? metricsBody(out, q.sessions) : logsBody(out, q.sessions));
       if (keepalive && body.length > budget) {
         if (rows.length > 1) { limit = rows.length >> 1; continue; }
-        return; // Keep a row over the JSON-length budget for a normal fetch
+        return q; // Keep a row over the JSON-length budget for a normal fetch
       }
       let status = null, retry = null;
       try {
@@ -261,35 +302,41 @@ export function start(config, { boot = 0 } = {}) {
         gate.failures = 0;
         // Remove only this request's rows: this tab or another may have added rows, and
         // the capacity trim dropped old ones, during the fetch.
-        await update(q => { q[signal] = without(q[signal], rows); });
+        q = await update(stored => { stored[signal] = without(stored[signal], rows); });
         limit = CHUNK;
         continue;
       }
       gate.failures++; gate.after = Date.now() + 1000 * (retryAfter(retry) ?? backoff(gate.failures));
-      return;
+      return q;
     }
   }
   async function drain(keepalive) {
+    let q = await queue();
+    if (!q.metrics.length && !q.logs.length) return;
     if (!mayDispatch() || !config.projectId) { await update(q => { q.metrics = []; q.logs = []; }); return; }
     // Out of the sample only feedback is sent, as expo-observe sends it.
     const only = inSample() ? undefined : 'expo.feedback';
-    if (only) await update(q => { q.metrics = []; q.logs = q.logs.filter(r => r.name === only); });
+    if (only) q = await update(q => { q.metrics = []; q.logs = q.logs.filter(r => r.name === only); });
     const base = String(config.endpoint ?? 'https://o.expo.dev').replace(/\/+$/, '');
-    await send('metrics', `${base}/${config.projectId}/v1/metrics`, keepalive, only);
-    await send('logs', `${base}/${config.projectId}/v1/logs`, keepalive, only);
+    q = await send(q, 'metrics', `${base}/${config.projectId}/v1/metrics`, keepalive, only);
+    q = await send(q, 'logs', `${base}/${config.projectId}/v1/logs`, keepalive, only);
+    return q.metrics.length > 0 || q.logs.length > 0;
   }
   // Without Web Locks (a page that is not a secure context) each tab sends alone, and a
   // row two tabs read before either removes it is sent twice.
   const exclusive = work => navigator.locks ? navigator.locks.request(key, work) : work();
   async function dispatch(keepalive = false) {
-    if (sending || !queued()) return;
+    if (sending) return;
     if (Date.now() < gate.after) { schedule(gate.after - Date.now()); return; }
     sending = true;
     try {
-      await exclusive(() => drain(keepalive));
+      const pending = await exclusive(() => drain(keepalive));
+      if (pending) schedule(Math.max(0, gate.after - Date.now()));
+    } catch {
+      console.warn('observe: could not flush the event queue');
+      schedule();
     } finally {
       sending = false;
-      if (queued()) schedule(Math.max(0, gate.after - Date.now()));
     }
   }
   function schedule(delay = 5000) { if (timer === null) timer = setTimeout(() => { timer = null; return dispatch(); }, delay); }
