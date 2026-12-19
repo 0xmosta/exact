@@ -460,6 +460,9 @@ pub(crate) fn compatibility_id_inner(
         if platform != "web" {
             crate::link::name_into(&mut compat, app_dir, manifest, Path::new(&out), entries)?;
         }
+        if platform == "windows" && target.ends_with("-windows-msvc") {
+            crate::windows_resources::link_version(Path::new(&out), &compat)?;
+        }
         crate::receipt::emit(
             &mut compat,
             trust,
