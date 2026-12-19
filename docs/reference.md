@@ -6392,9 +6392,12 @@ app name when the video has none. Returning to the app reattaches the picture.
 The other values, `"automatic"` and `"pauses"`, pause on Home. Bind the
 policy to a player's settings to change it while playing. In the background,
 turning continuation off or muting the player pauses it. Turning continuation
-on leaves a paused player paused. On the web, a page that wants to pause other
-videos when the tab is hidden handles visibility itself. Other hosts accept
-the attribute and ignore it.
+on leaves a paused player paused. On iOS, the policy has no effect while
+picture in picture is active. When the floating window closes, the current
+policy applies if the app is still in the background.
+
+On the web, a page that wants to pause other videos when the tab is hidden
+handles visibility itself. Other hosts accept the attribute and ignore it.
 
 On iOS 27.2 and 26.5 simulators, the opted-in clip continued submitting
 audio buffers after Home at Now Playing rate 1. On Android API 35 and 36
