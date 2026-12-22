@@ -286,6 +286,104 @@ fn a_body_from_an_app_file_reaches_the_transport_byte_for_byte() {
     }
 }
 
+/// A range (`{path, start, end}`) sends that part of the file and no more: a
+/// multipart upload's parts, each a request of its own, add up to the file,
+/// the last to its end. A bound past the file is refused unsent, naming both;
+/// a range out of order or without a file, at admission.
+#[test]
+fn a_body_range_sends_that_part_of_the_file_and_one_past_its_end_is_refused_unsent() {
+    let _turn = one_at_a_time();
+    let files = Files::new();
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i * 7 + i / 255) as u8).collect();
+    std::fs::write(files.0.join("tmp/video.mp4"), &bytes).unwrap();
+    let (core, sent, woke) = recording(GRANTS);
+    core.set_app_roots(files.roots());
+    let parts = [
+        (0, Some(131_072)),
+        (131_072, Some(262_144)),
+        (262_144, None),
+    ];
+    for (ticket, (start, end)) in (1..).zip(parts) {
+        let part = upload("app:/tmp/video.mp4").body_range(start, end);
+        core.run(job(ticket, part), None).unwrap();
+    }
+    for (ticket, outcome) in collect(&core, &woke, 3) {
+        assert!(
+            matches!(&outcome, Outcome::Response(r) if r.body == b"sent"),
+            "{ticket}: {outcome:?}"
+        );
+    }
+    {
+        let mut bodies = sent.lock().unwrap();
+        assert_eq!(bodies.len(), parts.len());
+        for (start, end) in parts {
+            let part = &bytes[start as usize..end.map_or(bytes.len(), |end| end as usize)];
+            assert!(
+                bodies.iter().any(|(body, _)| body == part),
+                "no part {start}..{end:?}"
+            );
+        }
+        bodies.clear();
+    }
+    for (start, end) in [(262_144, Some(300_001)), (300_001, None)] {
+        let part = upload("app:/tmp/video.mp4").body_range(start, end);
+        core.run(job(4, part), None).unwrap();
+        match &collect(&core, &woke, 1)[0].1 {
+            Outcome::Failed { kind, message } => {
+                assert_eq!(*kind, FailureKind::Refused, "{message}");
+                assert_eq!(
+                    message,
+                    "exactBodyFrom app:/tmp/video.mp4: the range reaches byte 300001, past the file's 300000"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut alone = upload("app:/tmp/video.mp4").body_range(0, Some(1));
+    alone.body_from = None;
+    assert_eq!(
+        core.run(job(5, alone), None),
+        Err("exactBodyFrom: a range needs a path".into())
+    );
+    // Admission's own refusal, for a range out of order or past JavaScript's safe integers.
+    for (start, end) in [(2, Some(1)), (0, Some(1 << 53)), (1 << 53, None)] {
+        assert_eq!(
+            upload("app:/tmp/video.mp4")
+                .body_range(start, end)
+                .body_from_refusal(),
+            Some("exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991")
+        );
+    }
+
+    assert!(sent.lock().unwrap().is_empty(), "a refused range was sent");
+}
+
+/// A 5 MiB part that starts past 4 GiB: its offset is not cut to 32 bits, and
+/// the file's size does not count against the part. The file is sparse.
+#[test]
+fn a_body_range_past_4_gib_sends_its_own_bytes() {
+    use std::io::{Seek, SeekFrom, Write};
+    const PART: usize = 5 << 20;
+    let _turn = one_at_a_time();
+    let files = Files::new();
+    let start = (4 << 30) + 3;
+    let mut part = vec![0; PART];
+    (part[0], part[PART - 1]) = (b'<', b'>');
+    let mut file = std::fs::File::create(files.0.join("tmp/video.mp4")).unwrap();
+    for (at, byte) in [(start - 1, b"-<"), (start + PART as u64 - 1, b">-")] {
+        file.seek(SeekFrom::Start(at)).unwrap();
+        file.write_all(byte).unwrap();
+    }
+    drop(file);
+    let (core, sent, woke) = recording(GRANTS);
+    core.set_app_roots(files.roots());
+    let request = upload("app:/tmp/video.mp4").body_range(start, Some(start + PART as u64));
+    core.run(job(1, request), None).unwrap();
+    let outcome = &collect(&core, &woke, 1)[0].1;
+    assert!(matches!(outcome, Outcome::Response(_)), "{outcome:?}");
+    assert!(sent.lock().unwrap()[0].0 == part, "another part was sent");
+}
+
 #[test]
 fn a_body_from_a_file_is_refused_unsent_past_its_grant_scope_or_with_another_body() {
     let _turn = one_at_a_time();

@@ -1,4 +1,4 @@
-// `fetch(url, {exactBodyTo})` on the web (LLP 1108 D6 R2, 2026-10-26), in a
+// File uploads and downloads on the web (LLP 1108 D6 R2), in a
 // real browser with its own IndexedDB and Web Locks: the wasm host's request
 // (http-body.js) and the JS target's fetch (host/web-js/ts-fetch.js) write a
 // 2xx body into the app's store (storage-fs.js `bodyTarget`), whole or not
@@ -84,6 +84,9 @@ function serve() {
       const own = resolve(ROOT, 'host', js[1], js[2]), file = existsSync(own) ? own : resolve(ROOT, 'host/web', js[2]);
       return new Response(readFileSync(file), { headers: { 'content-type': 'text/javascript' } });
     }
+    if (path === '/part') return request.text().then(body => new Response(body, {
+      headers: { 'x-size': request.headers.get('content-length') },
+    }));
     if (path === '/big') {
       let at = 0;
       return new Response(new ReadableStream({ pull(out) {
@@ -109,6 +112,72 @@ const CHECK = `globalThis.check = async (store, path) => {
   for (let i = 0; i < bytes.length; i++) if (bytes[i] !== ((i * 31 ^ i >> 9) & 255)) return { size: bytes.length, same: false };
   return { size: bytes.length, same: true };
 };`;
+
+test('both web hosts send just the requested bytes and refuse invalid ranges before sending', async () => {
+  const site = serve();
+  const grants = normalized(`net.fetch ${site.origin}\nfs.read app:/data`);
+  site.setGrants(grants);
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.goto(site.origin);
+    const out = await page.evaluate(async ({ grants, origin }) => {
+      const { request, streamed } = await import('/web/http-body.js');
+      const { createFileStore, requestBody } = await import('/web/storage-fs.js');
+      const ts = await import('/web-js/ts-fetch.js');
+      const app = 'body-range', MiB = 2 ** 20;
+      ts.files.appId = app;
+      const path = 'app:/data/file', url = origin + '/part';
+      const store = createFileStore(app);
+      try {
+        await store.writeFile(path, new TextEncoder().encode('0123456789'));
+        await store.putBlob('app:/data/picked', new File(['0123456789'], 'picked.bin'));
+        const large = new Uint8Array(70 * MiB); // over the bound of an app-written file's body
+        large.set([1, 2, 3], 60 * MiB); large.set([4, 5, 6], 65 * MiB - 3);
+        await store.writeFile('app:/data/large', large);
+      } finally { store.close(); }
+      const host = { grantSet: grants, controllers: new Set(), localAssetURL: u => u, bodyFile: (p, g, range) => requestBody(app, g, p, range) };
+      const put = async (bodyRange, bodyFrom = path) => {
+        const r = await request({ method: 'PUT', url, headers: [], body: '', bodyFrom, bodyRange }, host);
+        return [r.kind, r.status, new TextDecoder().decode(r.body)];
+      };
+      const picked = await ts.fetch(url, { method: 'PUT', exactBodyFrom: { path: 'app:/data/picked', start: 2, end: 5 } });
+      const past = 'app:/data/picked', refused = [];
+      for (const exactBodyFrom of [{ path: past, start: 9, end: 12 }, { path: past, start: 11 }])
+        refused.push(await ts.fetch(url, { method: 'PUT', exactBodyFrom }).then(() => 'sent', e => `${e.kind}: ${e.message}`));
+      const large = await request({ method: 'PUT', url, headers: [], body: '', bodyFrom: 'app:/data/large', bodyRange: [60 * MiB, 65 * MiB] }, host);
+      const bytes = new Uint8Array(large.body);
+      const whole = await put(undefined, 'app:/data/large'), over = await put([1, null], 'app:/data/large');
+      const progress = [];
+      const upload = await streamed({
+        method: 'PUT', url, bodyFrom: path, bodyRange: [7, 10], upload: true, origin: 'app',
+      }, grants, m => {
+        if (m.event === 'exact:progress') progress.push(JSON.parse(m.data));
+      }, new AbortController(), host.bodyFile);
+      return {
+        upload: [upload.status, new TextDecoder().decode(upload.body), progress.at(-1)],
+        picked: [await picked.text(), picked.headers.get('x-size')], refused,
+        large: [large.status, bytes.length, [...bytes.slice(0, 3)], [...bytes.slice(-3)]], bounded: [whole[2], over[2]],
+        sent: [await put([3, 7]), await put([3, null]), await put([10, 10]), await put([10, null]), await put(undefined)],
+        invalid: [await put([8, 12]), await put([11, null]), await put([1]), await put([2, 1]), await put([0, 2 ** 53]), await put([1, 2], null)],
+      };
+    }, { grants, origin: site.origin });
+    expect(out.upload).toEqual([200, '789', { loaded: 3, total: 3 }]);
+    expect(out.picked).toEqual(['234', '3']);
+    expect(out.refused).toEqual(["Refused: exactBodyFrom app:/data/picked: the range reaches byte 12, past the file's 10",
+      "Refused: exactBodyFrom app:/data/picked: the range reaches byte 11, past the file's 10"]);
+    expect(out.large).toEqual([200, 5 * 2 ** 20, [1, 2, 3], [4, 5, 6]]);
+    expect(out.bounded).toEqual(['an app-written file', 'a range of an app-written file']
+      .map(what => expect.stringContaining(`exactBodyFrom app:/data/large: too-large: ${what} is read whole on the web, at most 67108864 bytes`)));
+    expect(out.sent).toEqual([[0, 200, '3456'], [0, 200, '3456789'], [0, 200, ''], [0, 200, ''], [0, 200, '0123456789']]);
+    const shape = 'exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991';
+    expect(out.invalid).toEqual([
+      ...[12, 11].map(byte => [2, 0, expect.stringContaining(`exactBodyFrom app:/data/file: the range reaches byte ${byte}, past the file's 10`)]),
+      [2, 0, shape], [2, 0, shape], [2, 0, shape], [2, 0, 'exactBodyFrom: a range needs a path'],
+    ]);
+    expect(site.seen.filter(p => p === '/part')).toHaveLength(8);
+  } finally { await browser.close(); site.server.stop(true); }
+}, 60_000);
 
 test('the wasm host writes a 2xx body to the app file and reads anything else', async () => {
   const site = serve();

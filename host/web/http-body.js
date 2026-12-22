@@ -672,6 +672,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   }
   const keepaliveWhy = keepaliveRefusal(keepaliveBytes ? { ...op, bodyBytes: keepaliveBytes } : op, url);
   if (keepaliveWhy) return failed(2, keepaliveWhy);
+  if (op.bodyRange != null && op.bodyFrom == null) return failed(2, 'exactBodyFrom: a range needs a path');
   // An upload is an http: or https: request (LLP 1016.000 D10), whatever the scheme otherwise means here.
   if (op.upload && /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)) return failed(2, /^wss?:/i.test(url) ? 'exactUploadProgress: a WebSocket sends no body' : 'exactUploadProgress: an upload is an http: or https: request');
   const native = url === 'exact-native:';
@@ -938,6 +939,11 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     if (body || bytes) return failed(2, 'fetch: a request has one body: body or exactBodyFrom');
     if (/^(GET|HEAD)$/i.test(method)) return failed(2, 'fetch: a GET or HEAD request cannot have a body');
     if (typeof op.bodyFrom !== 'string' || !op.bodyFrom.startsWith('app:/')) return failed(2, 'exactBodyFrom must be an app:/ path');
+    if (op.bodyRange != null) {
+      const [start, end = NaN] = op.bodyRange; // `end` null: the file's end
+      if (!Number.isSafeInteger(start) || start < 0 || end !== null && (!Number.isSafeInteger(end) || end < start))
+        return failed(2, 'exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991');
+    }
     if (new TextEncoder().encode(op.bodyFrom).length > 4096 || /(^|\/)\.\.?(\/|$)|\0/.test(op.bodyFrom.slice(5))) return failed(2, `exactBodyFrom ${op.bodyFrom.slice(0, 256)}: an app:/ path has no . or .. segment, and is at most 4096 bytes`);
     // Refused before the storage adapters load, which an app without file grants does not ship.
     if (!coversPath(effective, 'fs.read', op.bodyFrom))
@@ -946,7 +952,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   };
   // A render has no storage: after the same checks, and an abort already made, the file is refused (ts-body-from.js)
   // before any timer, signal or controller is made, so nothing outlives the render on its account.
-  if (globalThis.__exactRender && op.bodyFrom != null) return fileBodyRefusal() ?? (controller.signal.aborted ? failed(4, 'request aborted') : bodyFile(op.bodyFrom, effective));
+  if (globalThis.__exactRender && op.bodyFrom != null) return fileBodyRefusal() ?? (controller.signal.aborted ? failed(4, 'request aborted') : bodyFile(op.bodyFrom, effective, op.bodyRange));
   // A deadline for the whole exchange (Request::timeout_ms): kind 10 when it
   // passes (9 is an auth session's delivery, glue.js). A body read from a file
   // counts against it.
@@ -975,7 +981,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     if (expired()) return leave(failed(10, `the request timed out after ${op.timeoutMs} ms`));
     if (signal.aborted) return aborted();
     const stopped = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
-    const reading = bodyFile(op.bodyFrom, effective);
+    const reading = bodyFile(op.bodyFrom, effective, op.bodyRange);
     reading.catch(() => {}); // a read that loses the race is nobody's
     try { fileBody = await Promise.race([reading, stopped]); }
     catch (error) { return leave(failed(error?.code === 'agent' ? 3 : 2, error)); }
@@ -1106,7 +1112,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
 // is the asking commit's (LLP 1133.036 D6); a request without one is
 // checked as a non-app one is, never taken for the app's.
 export function streamed(req, grantSet, message, controller, bodyFile, protocol) {
-  return request({ method: req.method ?? 'GET', url: req.url, headers: req.headers ?? [], credentials: req.credentials, body: '', bodyBytes: req.raw?.length ? Uint8Array.from(req.raw) : undefined, bodyFrom: req.bodyFrom, cache: req.forced && req.cache !== 'no-store' ? 'reload' : req.cache, mode: req.mode, redirect: req.redirect, longPoll: req.longPoll, upload: req.upload, timeoutMs: req.timeoutMs, idleTimeoutMs: req.idleTimeoutMs, keepalive: req.keepalive, protocols: req.protocols, stream: true, streamOpen: req.streamOpen, maxResponseBytes: req.maxResponseBytes, scope: req.scope, origin: req.origin ?? UNATTRIBUTED },
+  return request({ method: req.method ?? 'GET', url: req.url, headers: req.headers ?? [], credentials: req.credentials, body: '', bodyBytes: req.raw?.length ? Uint8Array.from(req.raw) : undefined, bodyFrom: req.bodyFrom, bodyRange: req.bodyRange, cache: req.forced && req.cache !== 'no-store' ? 'reload' : req.cache, mode: req.mode, redirect: req.redirect, longPoll: req.longPoll, upload: req.upload, timeoutMs: req.timeoutMs, idleTimeoutMs: req.idleTimeoutMs, keepalive: req.keepalive, protocols: req.protocols, stream: true, streamOpen: req.streamOpen, maxResponseBytes: req.maxResponseBytes, scope: req.scope, origin: req.origin ?? UNATTRIBUTED },
     { grantSet, controllers: new Set(), controller, message, bodyFile, protocol, localAssetURL: url => new URL(url, location.href).href,
       loadPageNative: () => Promise.reject(new Error('a stream is not a page-module request')) })
     .then(outcome => controller.dropped ? { kind: 1, status: 0, headers: '', body: new TextEncoder().encode('stream dropped by test') } : outcome)

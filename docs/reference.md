@@ -5000,6 +5000,36 @@ function, or its timer, while the answer has not given its value or been let go.
 On the web build one made elsewhere (a plain `.then` callback, module
 initialization) is refused, saying so.
 
+To send part of an app file, give `exactBodyFrom` its path and the range as
+`{ path, start, end }`. For example, this sends one 5 MiB part of a multipart
+upload, or what is left of the file when that is less:
+
+```ts
+await fetch(partUrl, {
+  method: "PUT",
+  exactBodyFrom: { path, start, end: Math.min(start + 5 * 1024 * 1024, size) },
+});
+```
+
+The body is the bytes from `start` to before `end`, as in `Blob.slice`; without
+`end` it runs to the end of the file. `Content-Length` and the upload progress
+`total` are the range's length. Each part is a separate request, so you can
+retry a single part. The object is read once, at the call.
+
+Unlike `Blob.slice`, a range is never clamped. `start` and `end` are integers
+with 0 <= `start` <= `end` <= 9007199254740991, and anything else rejects with a
+`TypeError`. If the range goes past the end of the file when the host opens it,
+the request fails before sending (`FetchError`, kind `Refused`). An empty range
+is valid, even at the end of the file.
+
+Native hosts read just the range. Where a host limits the body to 64 MiB, the
+limit applies to the range's length: the asynchronous executor buffers the
+range, and the web host copies it from a file the app wrote, which the browser
+reads whole first. A range of any other file on the web is a slice of its Blob,
+with no limit. A module needs `typescriptRuntime` 29 for an `exactBodyFrom` that
+is not plainly a string (a string or template literal written at the option),
+because an older runtime refuses the object.
+
 An **upload** that tells its progress (LLP 1016.000 D10) is a stream with
 `exactUploadProgress: true` beside its body, for a percentage the view draws
 while the person goes on working. Make it a resource's answer, keyed by what

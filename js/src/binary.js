@@ -263,20 +263,27 @@
     if (utf8Length(path) > 4096) return name + ": a path is at most 4096 bytes";
     if (/(^|\/)\.\.?(\/|$)|\0/.test(path.slice(5))) return name + ": an app:/ path has no . or .. segment";
   }
-  function fileRefusal(init, method, url, raw) {
-    var from = init ? init.exactBodyFrom : undefined,
-      to = init ? init.exactBodyTo : undefined,
-      why;
+  // What `exactBodyFrom` names: its path and, of `{path, start, end}`, the range as the wire carries it (`end` null
+  // for the file's end). Each field is read once, so the wire carries the values checked here.
+  function bodyFile(from) {
+    if (from === null || typeof from !== "object") return { path: from };
+    var path = from.path, start = from.start, end = from.end;
+    if (!Number.isSafeInteger(start) || start < 0 || (end !== undefined && (!Number.isSafeInteger(end) || end < start)))
+      throw new TypeError("exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991");
+    return { path: path === undefined ? null : path, range: [start, end === undefined ? null : end] };
+  }
+  function fileRefusal(from, to, stream, method, url, raw) {
+    var why;
     if (from !== undefined) {
       if ((why = filePath("exactBodyFrom", from))) return why;
       if (method === "GET" || method === "HEAD") return "fetch: a " + method + " request cannot have a body";
       if (raw != null) return "fetch: a request has one body: body or exactBodyFrom";
-      if (init.exactStream !== undefined && /^wss?:/i.test(String(url)))
+      if (stream !== undefined && /^wss?:/i.test(String(url)))
         return "exactBodyFrom: a WebSocket sends no body";
     }
     if (to !== undefined) {
       if ((why = filePath("exactBodyTo", to))) return why;
-      if (init.exactStream !== undefined) return "exactBodyTo: a stream's body is its messages, not a file";
+      if (stream !== undefined) return "exactBodyTo: a stream's body is its messages, not a file";
       if (method === "HEAD") return "exactBodyTo: a HEAD reply has no body to write";
     }
   }
@@ -1406,6 +1413,7 @@
     bytesFromHost: bytesFromHost,
     copyBytes: copyBytes,
     fileRefusal: fileRefusal,
+    bodyFile: bodyFile,
     cacheMode: cacheMode,
     prefetch: function (init, read) {
       var value = init ? init.exactPrefetch : undefined;

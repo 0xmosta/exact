@@ -704,6 +704,62 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
       return {text: r.status + " " + await r.text()};
     } catch (e:any) { return {text: e.name + " " + e.kind + " " + e.message}; }
   }
+  // `exactBodyFrom: {path, start, end}`: one part of the file, `value` being `path start end`, or `path start` for
+  // the rest of it. The option and its fields are read once, at the call.
+  if (op === "upload-part") {
+    const [path, start, end] = value.split(" ");
+    try {
+      const url = "https://example.test/upload";
+      const from = { path, start: Number(start), end: end && Number(end) };
+      let reads = 0, methods = 0, headers = 0;
+      const options: any = {
+        get method() { return methods++ ? "GET" : "PUT"; },
+        get headers() {
+          if (headers++ || !end || Number(end) <= Number(start)) return {};
+          return { "Content-Range": "bytes " + start + "-" + (Number(end) - 1) + "/*" };
+        },
+        get exactBodyFrom() {
+          if (this !== options) throw new Error("exactBodyFrom read on a different object");
+          return reads++ ? undefined : from;
+        },
+      };
+      const sent = fetch(end ? new Request(url) : url, options);
+      from.path = "app:/data/other"; from.start = 1; from.end = 2;
+      const r = await sent;
+      return {text: r.status + " " + await r.text()};
+    } catch (e:any) { return {text: e.name + " " + e.kind + " " + e.message}; }
+  }
+  // What `fetch` itself refuses of a range, before any request: each a TypeError.
+  if (op === "upload-range-refusals") {
+    const url = "https://example.test/upload", path = storage.fs.directories.data + "/photo.jpg", out: string[] = [];
+    const froms: any[] = [
+      { start: 0, end: 1 },
+      { path: 42, start: 0, end: 1 },
+      { path },
+      { path, end: 1 },
+      { path, start: -1, end: 1 },
+      { path, start: 0, end: -1 },
+      { path, start: 0, end: 1.5 },
+      { path, start: 2, end: 1 },
+      { path, start: 0, end: 2 ** 53 },
+      { path, start: 2 ** 53 },
+      { path, start: 0.5 },
+      { path, start: 0, end: null },
+      [path, 0, 1],
+    ];
+    for (const exactBodyFrom of froms) {
+      try { await fetch(url, { method: "PUT", exactBodyFrom } as any); out.push("sent"); } catch (e:any) { out.push(e.name + ": " + e.message); }
+    }
+    let reads = 0;
+    try {
+      await fetch(new Request(url), {
+        method: "PUT", exactBodyFrom: { path, start: 0, end: 1 },
+        get body() { return reads++ ? undefined : ""; },
+      } as any);
+      out.push("sent");
+    } catch (e:any) { out.push(e.name + ": " + e.message); }
+    return {text: out.join("\n")};
+  }
   // What `fetch` itself refuses, before any request: each a TypeError.
   if (op === "upload-refusals") {
     const url = "https://example.test/upload", data = storage.fs.directories.data, out: string[] = [];

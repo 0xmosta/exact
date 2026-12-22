@@ -611,7 +611,7 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
             )),
         ),
         // Nor has it a file body (LLP 1108 D6 R2): refused, never sent empty.
-        Ok(Answer::Later(r)) if r.body_from.is_some() => encode_result(
+        Ok(Answer::Later(r)) if r.body_from.is_some() || r.body_range.is_some() => encode_result(
             w,
             Err(DataError::Unavailable(
                 "exactBodyFrom cannot cross the Rust module seam".into(),
@@ -1029,6 +1029,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
         idle_timeout_ms: None,
         protocols: Vec::new(),
         body_from: None,
+        body_range: None,
         body_to: None,
         redirect: Redirect::Follow,
         cache: Default::default(),

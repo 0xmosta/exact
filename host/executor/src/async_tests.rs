@@ -602,8 +602,14 @@ fn an_upload_that_cannot_fit_beside_the_requests_behind_it_is_refused() {
 fn a_file_body_over_64_mib_is_refused_unsent_naming_the_executor() {
     let _turn = one_at_a_time();
     let files = Files::new();
-    let big = std::fs::File::create(files.0.join("tmp/big.mov")).unwrap();
-    big.set_len((64 << 20) + 1).unwrap();
+    use std::io::{Seek, SeekFrom, Write};
+    let mut big = std::fs::File::create(files.0.join("tmp/big.mov")).unwrap();
+    const PART: usize = 5 << 20;
+    let start = (64 << 20) + 1;
+    for (at, bytes) in [(start - 1, b"-<"), (start + PART as u64 - 1, b">-")] {
+        big.seek(SeekFrom::Start(at)).unwrap();
+        big.write_all(bytes).unwrap();
+    }
     drop(big);
     let script = Arc::new(Script::default());
     let (core, woke) = core(
@@ -635,6 +641,30 @@ fn a_file_body_over_64_mib_is_refused_unsent_naming_the_executor() {
             "{outcomes:?}"
         );
     }
+    // A part counts by its own length, not the file's.
+    let url = "https://a.example.test/";
+    let request =
+        upload(url, "app:/tmp/big.mov", 1 << 20).body_range(start, Some(start + PART as u64));
+    core.run(job(2, request), None).unwrap();
+    script.wait_for(url);
+    let mut exchange = script.take(url);
+    let mut part = vec![0; PART];
+    (part[0], part[PART - 1]) = (b'<', b'>');
+    assert!(
+        exchange._request.body.as_ref().unwrap().bytes() == part,
+        "another part was sent"
+    );
+    exchange.sink.head(Head {
+        status: 200,
+        headers: Headers::new(),
+        declared_length: None,
+    });
+    exchange.sink.end(Ok(()));
+    drop(exchange);
+    assert!(matches!(
+        collect(&core, &woke, 1)[0],
+        (2, Outcome::Response(_))
+    ));
     eventually(|| bytes(&core) == [0, 0]);
 }
 
