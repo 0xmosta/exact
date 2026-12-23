@@ -1,9 +1,10 @@
-import { test, expect } from 'bun:test';
+import { test, expect, spyOn } from 'bun:test';
 import { HOST_MACOS, withHostDeployment } from './filesystem.mjs';
 import { buildBake, cargoEnvironment, developmentBuildEnv, resolveApp } from './app.mjs';
-import { bakeTool } from './linked-plan.mjs';
+import { bakeOutside, bakeTool } from './linked-plan.mjs';
 import { warmGameEnvironment } from '../host/web-js/module.mjs';
 import { spawnSync } from 'node:child_process';
+import * as childProcess from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -25,6 +26,31 @@ test('SQLite filesystem probes are disabled only for required-reason Apple desti
   }
   expect(env.LIBSQLITE3_FLAGS).toBe('-DSQLITE_MAX_COLUMN=1234');
 });
+
+test.each(['x86_64-unknown-linux-gnu', 'aarch64-apple-darwin'])(
+  'the linked bake and the app share SQLite build inputs on %s', host => {
+    const dir = import.meta.dir;
+    const env = { EXACT_BAKE_OUTPUT: dir, LIBSQLITE3_FLAGS: '-DSQLITE_MAX_COLUMN=1234' };
+    const run = spyOn(childProcess, 'spawnSync').mockImplementation(command =>
+      command === 'rustc' ? { status: 0, stdout: `host: ${host}\n` } : { status: 1 });
+    const bakeFlags = (platform, target, paths) => {
+      expect(() => bakeOutside({ dir }, platform, target, { ...env, ...paths })).toThrow('the bake tool did not build');
+      const [command, args, options] = run.mock.calls.at(-1);
+      expect(command).toBe('cargo');
+      expect(args[args.indexOf('--target') + 1]).toBe(host);
+      return options.env.LIBSQLITE3_FLAGS;
+    };
+    try {
+      const shared = { CARGO_TARGET_DIR: bakeTool.options().env.CARGO_TARGET_DIR };
+      for (const [platform, target] of [['ios', 'aarch64-apple-ios'], ['macos', 'aarch64-apple-darwin']]) {
+        const app = appleCargo('cargo', ['rustc', '--target', target], { env })[2];
+        expect(bakeFlags(platform, target, shared)).toBe(app.env.LIBSQLITE3_FLAGS);
+        expect(bakeFlags(platform, target, { CARGO_BUILD_BUILD_DIR: dir })).toBe(app.env.LIBSQLITE3_FLAGS);
+      }
+      expect(bakeFlags('ios', 'aarch64-apple-ios', { CARGO_TARGET_DIR: dir })).toBe(env.LIBSQLITE3_FLAGS);
+    } finally { run.mockRestore(); }
+  },
+);
 
 test('pinned stable toolchain requests llvm-tools and balanced exact-kernel keeps build.rs unstripped', () => {
   const root = resolve(import.meta.dir, '..');

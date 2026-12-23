@@ -510,6 +510,16 @@ export function targetRustflags(target, flags, { cwd = process.cwd(), env = proc
   return ['--config', `target.${target}.rustflags=${JSON.stringify([value.trim(), ...flags].filter(Boolean).join(' '))}`];
 }
 
+// LIBSQLITE3_FLAGS reaches both host and target dependencies. Recompute it
+// for each destination, including a nested Mac bake after an iOS compile.
+export function setAppleSQLiteFlags(environment, targets) {
+  const sqliteFlags = ['-DSQLITE_ENABLE_LOCKING_STYLE=0', '-Dfstatfs=exact_sqlite_fstatfs'];
+  const flags = (environment.LIBSQLITE3_FLAGS ?? '').split(/\s+/).filter(flag => flag && !sqliteFlags.includes(flag));
+  if (targets.some(target => /-apple-(ios|tvos|watchos)(?:-|$)/.test(target))) flags.push(...sqliteFlags);
+  if (flags.length) environment.LIBSQLITE3_FLAGS = flags.join(' ');
+  else delete environment.LIBSQLITE3_FLAGS;
+}
+
 /** Make Apple's deployment environment part of every target unit's Cargo hash. Add to each existing flags source
  * so Cargo keeps choosing and merging flags itself; introducing a target table would hide `build.rustflags`. */
 export function appleCargo(command, arguments_, options = {}, platform = process.platform) {
@@ -523,13 +533,7 @@ export function appleCargo(command, arguments_, options = {}, platform = process
   const environment = { ...(options.env ?? process.env) };
   // The diagnostics relay starts in the workspace, and Cargo runs build scripts in their packages.
   if (platform === 'linux') resolveAppleLLVM(environment);
-  // LIBSQLITE3_FLAGS is global to a Cargo invocation. Recompute it for each
-  // destination, including a nested Mac bake after an iOS compile.
-  const sqliteFlags = ['-DSQLITE_ENABLE_LOCKING_STYLE=0', '-Dfstatfs=exact_sqlite_fstatfs'];
-  const flags = (environment.LIBSQLITE3_FLAGS ?? '').split(/\s+/).filter(flag => flag && !sqliteFlags.includes(flag));
-  if (targets.some(target => /-apple-(ios|tvos|watchos)(?:-|$)/.test(target))) flags.push(...sqliteFlags);
-  if (flags.length) environment.LIBSQLITE3_FLAGS = flags.join(' ');
-  else delete environment.LIBSQLITE3_FLAGS;
+  setAppleSQLiteFlags(environment, targets);
   // No SDKROOT, whatever the caller inherited: rustc and cc-rs ask xcrun for each target's own SDK. One left here
   // reaches the build scripts' C and C++ compiles for the Mac too, where cc-rs passes no -isysroot and clang takes
   // SDKROOT: an iOS SDK there fails `-Werror` (aws-lc-sys's probes) on -Wincompatible-sysroot.

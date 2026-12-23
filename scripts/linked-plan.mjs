@@ -11,12 +11,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appSourceKey, bakeTarget, cargoEnvironment, developmentBuildEnv } from './app.mjs';
 import { oneScheme, webOnly } from './app-cli.mjs';
 import { copiedAndroidEntries, copiedBuildScripts } from './app-shells.mjs';
-import { appleCargo, cargoBuildEnv } from './cargo-check.mjs';
+import { appleCargo, cargoBuildEnv, setAppleSQLiteFlags } from './cargo-check.mjs';
 import { cargoInputPaths, cargoLibraryTarget, watchedDigest } from './cargo-dep-info.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -32,18 +32,22 @@ export const bakeTool = { command: 'cargo', args: ['build', '-q', '--profile', '
 /** The Cargo arguments that build `appleBakeTool` on `host` with the app's profile arguments. */
 export const appleBakeToolArgs = (host, cargoArgs = ['--profile', 'host-dev']) => ['build', ...cargoArgs, '-p', 'exact-js-bake-tool', '--target', host];
 
-/** The bake tool an Apple build runs before Cargo (`bakeOutside`): `exact-js-bake-tool`'s build script, which runs
- * the `exact-js-bake` command. A build script's dependencies compile as the app crate's build dependency on
- * exact-js-bake does (the profile's build override, the build side's features). Built with the app's profile
- * arguments, its environment and an explicit target (Cargo then leaves RUSTFLAGS off the host's units, as in the
- * app's build), every unit of the tool is one the app's build then finds built. Built as a binary, most were others,
- * and a Rust change under the bake compiled twice for the host. The environment must be the app build's: a shared
- * build script runs again when a variable it reads differs (cc's `CXXFLAGS`, the deployment targets). The
- * executable. */
-export function appleBakeTool(env, cargoArgs) {
+/** Cargo builds the tool as a build script so the app can reuse its host
+ * dependencies. Keep the host triple explicit to isolate them from target
+ * RUSTFLAGS, and match the app's profile and SQLite build script inputs. */
+export function appleBakeTool(env, cargoArgs, target) {
   const host = bakeTarget('macos');
   const args = [...appleBakeToolArgs(host, cargoArgs), '-q', '--message-format=json-render-diagnostics'];
-  const built = spawnSync(...appleCargo('cargo', args, { cwd: ROOT, env: { ...cargoEnvironment(env), CARGO_TARGET_DIR: TOOL_TARGET }, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+  const [command, build, options] = appleCargo('cargo', args, {
+    cwd: ROOT, env: { ...cargoEnvironment(env), CARGO_TARGET_DIR: TOOL_TARGET },
+  });
+  // An external app with its own output can switch destinations without
+  // invalidating the SDK's copy of the tool.
+  const buildDir = env.CARGO_BUILD_BUILD_DIR;
+  if (env.CARGO_TARGET_DIR === TOOL_TARGET || (buildDir && isAbsolute(buildDir) && !buildDir.includes('{'))) {
+    setAppleSQLiteFlags(options.env, [target]);
+  }
+  const built = spawnSync(command, build, { ...options, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (built.status !== 0) throw new Error(`the bake tool did not build (cargo ${args.join(' ')})`);
   const manifest = resolve(ROOT, 'js/bake/tool/Cargo.toml');
   const script = (built.stdout ?? '').split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line))
@@ -292,7 +296,7 @@ export function bakeOutside(app, platform, target, env, prepareRust, { cargoArgs
     runEnv = { ...runEnv, ...baker.env, OUT_DIR: dir, EXACT_BAKED: dir, EXACT_RUST_BAKE: '1' };
   } else {
     // `toolBuilt`: the caller knows this checkout's tool is built (a read-only compiled SDK), so Cargo's check is skipped.
-    executable = toolBuilt && existsSync(bakeTool.built) ? bakeTool.built : appleBakeTool(env, cargoArgs);
+    executable = toolBuilt && existsSync(bakeTool.built) ? bakeTool.built : appleBakeTool(env, cargoArgs, target);
   }
   const tool = `${executable} ${statSync(executable).mtimeMs}`;
   // Its warnings are said on every build, as Cargo replays a build script's: the SF Symbols only the web draws blank
