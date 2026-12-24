@@ -2,6 +2,7 @@ import { childrenOf, getAttr, hasAttr, leaving, live, liveChildren, parentEl, vi
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, launched, onFold, launchLocation, launchVisits } from "./environment.js";
 import { contentScroller, offerPage, projected } from "./page-scroll.js";
+import { recheckDocumentScrollLock } from "./scroll.js";
 import { agentParameters, editQuery } from "../agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
@@ -209,7 +210,15 @@ export function holdRoutes(beneath, arriving) {
   bump(heldRoutes, beneath, 1); bump(arrivingRoutes, arriving, 1);
   try { navigation.project(root, log); } catch (e) { bump(heldRoutes, beneath, -1); bump(arrivingRoutes, arriving, -1); throw e; }
   let done = false;
-  return () => { if (done) return; done = true; bump(heldRoutes, beneath, -1); bump(arrivingRoutes, arriving, -1); navigation.project(root, log); };
+  return () => {
+    if (done) return;
+    done = true;
+    bump(heldRoutes, beneath, -1);
+    bump(arrivingRoutes, arriving, -1);
+    navigation.project(root, log);
+    // Removing `inert` can leave the same page scroller in place, so its marker may not run.
+    recheckDocumentScrollLock();
+  };
 }
 export const sheetLeaves = (el) => SHEETS && slideAway(el);
 // @ref LLP 1115.000 D4.8 — a sheet the look draws (fixed to the window) slides back down as it closes, as it slid up (neutral.css), unless the person asks for less motion. A runtime asks this before it removes a modal route (glue.js's `destroy`; rt.js's `clear`, `each` and presence's `Leave`); a sheet that leaves stays whole until it is off the window, from where it stands, out of input, accessibility and the routes as presence-glue.js's leaving views are (LLP 1063), the focus leaving it as a removed one's would (input-glue.js's `arrive` takes one a blur does not reach). One holding media or a field whose decorations the browser paints closes at once, as its runtime empties those with the commit, and so does one holding an open dialog or popover, or a popover still shown for its exit (dismissal.js), which the top layer would leave frozen on the window; a native view slides, showing what its module left in it. It keeps its ids for what it draws, though a command by id passes over it (`liveById`), and its stack's projection ends it on showing a sheet that was not beneath it, which may share them (compared as elements: a replace keeps its key).

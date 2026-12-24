@@ -46,7 +46,9 @@ component App
       for e in stack(nav) key=e.id
         if e.name == "item"
           column navigationKey=\`\${e.id}\` class=Slides testId="route-item" position="absolute" top=0 bottom=0 left=0 right=0 background-color="white"
-            Body(name=e.name, go=go, back=back)
+            scroll flex=1 min-height=0
+              Body(name=e.name, go=go, back=back)
+              view height=3000
         else if e.name == "cut"
           column navigationKey=\`\${e.id}\` class=Cuts testId="route-cut" position="absolute" top=0 bottom=0 left=0 right=0 background-color="white"
             Body(name=e.name, go=go, back=back)
@@ -55,6 +57,8 @@ component App
             Body(name=e.name, go=go, back=back)
       button press=back testId="page-back" position="absolute" bottom=0 left=0
         text "Page Back"
+      dialog id="help"
+        text "Help"
 
 component Body
   props
@@ -123,6 +127,7 @@ async function page({ reducedMotion = 'no-preference', uaTransition = false, eng
       name: r.dataset.testid.slice(6), hidden: r.style.visibility === 'hidden', inert: r.inert,
     })),
     started: transitions.length,
+    locked: document.documentElement.hasAttribute('data-exact-scroll-locked'),
     parts: document.getAnimations().filter(a => a.effect?.pseudoElement?.startsWith('::view-transition'))
       .map(a => `${a.effect.pseudoElement.replace(/\(.*\)/, '')} ${a.animationName}`).sort(),
   }));
@@ -145,11 +150,15 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`in $
     expect(during.parts).toEqual(['::view-transition-new enter']);
     expect(shown(during)).toEqual(['home', 'item']);
     expect(during.routes.find(r => r.name === 'item').inert).toBe(true);
+    expect(during.locked).toBe(true);
     await p.evaluate(() => transitions[0].skipTransition());
     await finished();
     const after = await state();
     expect(shown(after)).toEqual(['item']);
     expect(after.routes.find(r => r.name === 'item').inert).toBe(false);
+    expect(after.locked).toBe(false);
+    await p.mouse.wheel(0, 300);
+    await p.waitForFunction(() => scrollY > 0);
     // The pop plays the exit of the route it removes, the route beneath the live page.
     await tap(p, 'back-item');
     expect(await ready()).toBe(true);
@@ -159,6 +168,24 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`in $
     await p.evaluate(() => transitions.at(-1).skipTransition());
     await finished();
     expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 60_000);
+
+engineTest.chromium('a dialog opened during a push keeps the page locked when the transition ends', async () => {
+  const { p, ready, close } = await page();
+  try {
+    await tap(p, 'item-home');
+    expect(await ready()).toBe(true);
+    const locked = await p.evaluate(async () => {
+      document.querySelector('dialog').showModal();
+      transitions[0].skipTransition();
+      // Read at release, before the dialog's queued toggle can lock the page again.
+      await transitions[0].finished;
+      return document.documentElement.hasAttribute('data-exact-scroll-locked');
+    });
+    expect(locked).toBe(true);
+    await p.evaluate(() => document.querySelector('dialog').close());
+    await p.waitForFunction(() => !document.documentElement.hasAttribute('data-exact-scroll-locked'));
   } finally { await close(); }
 }, 60_000);
 
@@ -183,8 +210,8 @@ engineTest.chromium('a second change ends the first at its end and plays its own
   try {
     await tap(p, 'item-home');
     expect(await ready()).toBe(true);
-    // Back while the entrance plays, from the page: the arriving route takes no press.
-    await tap(p, 'page-back');
+    // A pointer click waits for the transition overlay to go away.
+    await p.evaluate(() => document.querySelector('[data-testid=page-back]').click());
     await p.waitForFunction(() => transitions.length === 2);
     expect(await ready()).toBe(true);
     const popping = await state();
@@ -194,6 +221,7 @@ engineTest.chromium('a second change ends the first at its end and plays its own
     const after = await state();
     expect(shown(after)).toEqual(['home']);
     expect(after.routes.find(r => r.name === 'home').inert).toBe(false);
+    expect(after.locked).toBe(false);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 60_000);

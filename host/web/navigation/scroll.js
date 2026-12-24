@@ -295,6 +295,11 @@ let clippedEls = new Set();
 /** Whether `scroll document` is currently locked behind a modal or inert layer. */
 export const isDocumentScrollLocked = () => SCROLL_LOCK && scrollLocked;
 
+/** The lock already tracks the live scrollers, so a route release needs no document query. */
+export function recheckDocumentScrollLock() {
+  if (SCROLL_LOCK && scrollLocked) syncDocumentScrollLock(lockedActive);
+}
+
 // The open modals: of the document's dialogs and alertdialogs, those open now. Each lock asks each of them, so one that
 // opens or arrives with no attribute written (a popover shown, an open dialog moved in) is found as a query finds it.
 // They are kept from an observer's records, since a query over the whole document costs more with every row it holds.
