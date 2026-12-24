@@ -52,15 +52,20 @@ pub(crate) struct Group {
 /// What the test bind groups bind: the buffers, then the occlusion pyramid.
 type TestKey = ([wgpu::Buffer; 9], wgpu::TextureView);
 
-pub(crate) struct Cull {
+#[derive(Clone)]
+struct CullPipelines {
     test: wgpu::ComputePipeline,
-    /// cull.wgsl's module, for the look frame's `probe` entry, made on first use.
+    /// A look frame compiles the probe on demand from the same module.
     module: wgpu::ShaderModule,
     probe: std::cell::OnceCell<wgpu::ComputePipeline>,
     scan: wgpu::ComputePipeline,
     scatter: wgpu::ComputePipeline,
     test_layout: wgpu::BindGroupLayout,
     list_layout: wgpu::BindGroupLayout,
+}
+
+pub(crate) struct Cull {
+    pipelines: CullPipelines,
     uniform: wgpu::Buffer,
     setup: Buffer,
     scratch: Buffer,
@@ -113,8 +118,8 @@ struct Counts {
     triangles: u64,
 }
 
-impl Cull {
-    pub fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
+impl CullPipelines {
+    fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -193,8 +198,6 @@ impl Cull {
                 })
             })
         };
-        let storage = |label| Buffer::new(device, 256, wgpu::BufferUsages::STORAGE, label);
-        let indirect_execution = indirect_execution(device);
         let (test, scan, scatter) = (
             pipeline(&test_layout, "test"),
             pipeline(&list_layout, "scan"),
@@ -208,6 +211,45 @@ impl Cull {
             scatter,
             test_layout,
             list_layout,
+        }
+    }
+}
+
+impl Cull {
+    pub fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
+        let indirect_execution = indirect_execution(device);
+        let first_instance = indirect_execution
+            && device
+                .features()
+                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+        Self::with_pipelines(
+            device,
+            CullPipelines::new(device, cache),
+            indirect_execution,
+            first_instance,
+        )
+    }
+
+    /// Local shadows share the camera's pipelines and indirect draw support.
+    /// Each set of views needs its own lists and scratch space.
+    pub fn new_sharing(device: &wgpu::Device, other: &Self) -> Self {
+        Self::with_pipelines(
+            device,
+            other.pipelines.clone(),
+            other.indirect_execution,
+            other.first_instance,
+        )
+    }
+
+    fn with_pipelines(
+        device: &wgpu::Device,
+        pipelines: CullPipelines,
+        indirect_execution: bool,
+        first_instance: bool,
+    ) -> Self {
+        let storage = |label| Buffer::new(device, 256, wgpu::BufferUsages::STORAGE, label);
+        Self {
+            pipelines,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("game cull views"),
                 size: UNIFORM_BYTES,
@@ -266,10 +308,7 @@ impl Cull {
             sorted: 0,
             direct: !indirect_execution,
             indirect_execution,
-            first_instance: indirect_execution
-                && device
-                    .features()
-                    .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
+            first_instance,
             align: (device.limits().min_storage_buffer_offset_alignment / 4).max(1),
             limit: device
                 .limits()
@@ -596,7 +635,7 @@ impl Cull {
             });
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("game cull lists"),
-                layout: &self.list_layout,
+                layout: &self.pipelines.list_layout,
                 entries: &entries,
             });
             self.list_bind = Some((bind, key));
@@ -635,7 +674,7 @@ impl Cull {
         });
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("game cull test"),
-            layout: &self.test_layout,
+            layout: &self.pipelines.test_layout,
             entries: &entries,
         })
     }
@@ -660,18 +699,18 @@ impl Cull {
             mapped_at_creation: false,
         });
         let bind = self.test_bind(device, key, current, &out);
-        let pipeline = self.probe.get_or_init(|| {
+        let pipeline = self.pipelines.probe.get_or_init(|| {
             crate::perf::pipeline(|| {
                 device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some("game look cull account"),
                     layout: Some(
                         &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                             label: Some("game look cull account"),
-                            bind_group_layouts: &[Some(&self.test_layout)],
+                            bind_group_layouts: &[Some(&self.pipelines.test_layout)],
                             immediate_size: 0,
                         }),
                     ),
-                    module: &self.module,
+                    module: &self.pipelines.module,
                     entry_point: Some("probe"),
                     compilation_options: Default::default(),
                     cache: None,
@@ -703,12 +742,12 @@ impl Cull {
         // the GPU readback regression checks every slot, not just draw counts.
         for (stage, (pipeline, bind, size)) in [
             (
-                &self.test,
+                &self.pipelines.test,
                 &self.test_binds.as_ref().unwrap().0[current],
                 chunks,
             ),
-            (&self.scan, lists, groups),
-            (&self.scatter, lists, chunks),
+            (&self.pipelines.scan, lists, groups),
+            (&self.pipelines.scatter, lists, chunks),
         ]
         .into_iter()
         .enumerate()
@@ -786,4 +825,15 @@ pub(crate) fn planes(m: Mat4) -> [[f32; 4]; 6] {
             [0., 0., 0., 1.]
         }
     })
+}
+
+#[test]
+fn camera_keeps_cull_pipelines_inline() {
+    fn field_size<T>(_: fn(&Cull) -> &T) -> usize {
+        size_of::<T>()
+    }
+    assert_eq!(
+        field_size(|cull| &cull.pipelines),
+        size_of::<CullPipelines>()
+    );
 }

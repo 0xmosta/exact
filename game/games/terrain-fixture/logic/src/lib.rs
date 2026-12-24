@@ -19,6 +19,7 @@ pub const TARGET: Vec3 = Vec3::new(-23., 32., -34.);
 pub const CAMERA: Camera = Camera {
     projection: Projection::Perspective,
     fov_y_degrees: 58.,
+    viewmodel_fov_y_degrees: None,
     near: 1.,
     far: 231.,
     active: true,

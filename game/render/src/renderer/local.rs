@@ -38,7 +38,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             .write(&self.queue, &self.local_plan.views);
         while self.local_culls.len() < views.div_ceil(crate::cull::VIEWS) as usize {
             self.local_culls.push(LocalCull {
-                cull: Cull::new(&self.device, self.pipelines.cache.handle.as_ref()),
+                cull: Cull::new_sharing(&self.device, &self.cull),
                 binds: None,
             });
         }
@@ -254,4 +254,31 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         }
         draws
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn point_shadow_adds_two_culls_without_compiling_pipelines() {
+    use exact_gpu::fixture;
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    let mut renderer =
+        RendererWithAssets::<false>::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm);
+    let resources = || gpu.instance.generate_report().unwrap().hub;
+    let before = resources();
+    renderer.prepare_local(&FrameInput {
+        lights: &[crate::LightInput {
+            intensity: 1.,
+            range: 10.,
+            shadows: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    assert_eq!(renderer.local_culls.len(), 2);
+    let after = resources();
+    assert_eq!(after.compute_pipelines, before.compute_pipelines);
+    assert_eq!(after.shader_modules, before.shader_modules);
+    assert_eq!(after.bind_group_layouts, before.bind_group_layouts);
 }

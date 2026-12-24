@@ -1105,7 +1105,8 @@ mod tests {
         fn fill(gpu: &exact_gpu::Gpu, surface: &mut TerrainSurface, frame: &mut exact_gpu::Frame) {
             let advances = SECTION_COUNT.div_ceil(Passes::ALLOWANCE as usize);
             for _ in 0..advances + 2 {
-                frame.now_ms += 17.;
+                // Three whole ticks keep camera interpolation at the same phase after loss.
+                frame.now_ms += 50.;
                 fixture::render(gpu, surface, frame).unwrap();
                 if surface.ready_reasons().is_empty() {
                     return;
