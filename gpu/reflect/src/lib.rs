@@ -9,10 +9,13 @@
 //! is vgpu's idea; the shape is `kernel/build.rs`'s.)
 //!
 //! For `aurora.wgsl` the generated `pub mod aurora` holds `NAME`,
-//! `INTERFACE_DIGEST` (below), and `module()` — the `ShaderModuleDescriptor`
-//! over the text the app's shader registry holds for that name at run time
-//! (LLP 1030 D8: the WGSL travels as an asset, never as a string in the
-//! binary; `exact_gpu::shaders`) — `entry::VS`, `entry::FS`; one
+//! `INTERFACE_DIGEST` (below), `module()` — the portable baseline
+//! `ShaderModuleDescriptor` over the text the app's shader registry holds for
+//! that name at run time (LLP 1030 D8: the WGSL travels as an asset, never as
+//! a string in the binary; `exact_gpu::shaders`, stripping `@early_depth_test`
+//! and keeping `alias shading = f32;`) — and `module_for(features)`, which
+//! specializes shaders whose first line is `// exact:optional-features`
+//! for `SHADER_F16` and `SHADER_EARLY_DEPTH_TEST`; `entry::VS`, `entry::FS`; one
 //! `BindGroupLayoutEntry` const per binding (`U`, `CHILDREN`, …) — its
 //! visibility the stages that use it, a float texture filterable exactly
 //! when some entry point samples it with a sampler — and a `GROUP_n`
@@ -59,6 +62,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+mod optional;
+mod specialize;
+
 /// The WGSL IR used by reflection, including entry points, bindings and member offsets.
 pub use naga;
 
@@ -83,12 +89,15 @@ pub struct Diagnostic {
 /// Parse and validate WGSL without generating Rust (LLP 1181 D9).
 /// The returned module retains WGSL's binding numbers and uniform layouts.
 pub fn inspect(source: &str) -> Result<Module, Diagnostic> {
-    validated(source).map(|(module, _)| module)
+    validated_with(source, WEBGPU_CAPABILITIES).map(|(module, _)| module)
 }
 
-fn validated(source: &str) -> Result<(Module, ModuleInfo), Diagnostic> {
+fn validated_with(
+    source: &str,
+    capabilities: Capabilities,
+) -> Result<(Module, ModuleInfo), Diagnostic> {
     let mut options = naga::front::wgsl::Options::new();
-    options.capabilities = WEBGPU_CAPABILITIES;
+    options.capabilities = capabilities;
     let module = naga::front::wgsl::Frontend::new_with_options(options)
         .parse(source)
         .map_err(|e| Diagnostic {
@@ -99,7 +108,7 @@ fn validated(source: &str) -> Result<(Module, ModuleInfo), Diagnostic> {
             message: e.emit_to_string(source),
             validation: false,
         })?;
-    let info = Validator::new(ValidationFlags::all(), WEBGPU_CAPABILITIES)
+    let info = Validator::new(ValidationFlags::all(), capabilities)
         .validate(&module)
         .map_err(|e| Diagnostic {
             location: e
@@ -110,6 +119,59 @@ fn validated(source: &str) -> Result<(Module, ModuleInfo), Diagnostic> {
             validation: true,
         })?;
     Ok((module, info))
+}
+
+fn validated_variant(
+    source: &str,
+    caps: Capabilities,
+    optional: bool,
+) -> Result<(Module, ModuleInfo, String), String> {
+    let allowed = if optional {
+        caps | Capabilities::EARLY_DEPTH_TEST
+    } else {
+        caps
+    };
+    let (module, info) = validated_with(source, allowed).map_err(|e| e.message)?;
+    if optional {
+        optional::check_invariants(&module, &info)?;
+        if module
+            .entry_points
+            .iter()
+            .any(|ep| ep.early_depth_test.is_some())
+        {
+            let baseline = specialize::specialize_wgsl(source, false, false);
+            validated_with(&baseline, caps).map_err(|e| e.message)?;
+        }
+    }
+    let canon = Shader {
+        name: "",
+        module: &module,
+        info: &info,
+    }
+    .canon()?;
+    Ok((module, info, canon))
+}
+
+fn validated_canon(source: &str) -> Result<(Module, ModuleInfo, String), String> {
+    // A body-only edit can require f16 without changing the interface.
+    // Grant it only to the specialization, never to the registered source.
+    let optional = specialize::optional_features(source);
+    let base = validated_variant(source, WEBGPU_CAPABILITIES, optional)?;
+    if !optional {
+        return Ok(base);
+    }
+    if let std::borrow::Cow::Owned(half) = specialize::specialize_wgsl(source, true, true) {
+        let (_, _, canon) = validated_variant(
+            &half,
+            WEBGPU_CAPABILITIES | Capabilities::SHADER_FLOAT16,
+            true,
+        )
+        .map_err(|e| format!("SHADER_F16 specialized variant: {e}"))?;
+        if canon != base.2 {
+            return Err("SHADER_F16 changes the reflected interface. Keep shading out of buffers, stage inputs and outputs, and overrides.".into());
+        }
+    }
+    Ok(base)
 }
 
 /// What [`generate`] produced: one Rust source, and the shaders it came from.
@@ -176,13 +238,8 @@ pub fn generate(dir: &Path) -> Result<Generated, String> {
 /// over the validated interface and never the text. A shader that fails to
 /// parse or validate is an error naming the line and column.
 pub fn interface_digest(source: &str) -> Result<u64, String> {
-    let (module, info) = validated(source).map_err(|e| e.message)?;
-    let shader = Shader {
-        name: "",
-        module: &module,
-        info: &info,
-    };
-    Ok(digest(&shader.canon()?))
+    let (_, _, canon) = validated_canon(source)?;
+    Ok(digest(&canon))
 }
 
 /// A domain-separated SHA-256 of the canonical interface, its first eight
@@ -204,13 +261,13 @@ pub fn reflect(name: &str, source: &str) -> Result<String, String> {
 
 /// [`reflect`], and the interface digest the module was generated with.
 pub fn reflect_with_digest(name: &str, source: &str) -> Result<(String, u64), String> {
-    let (module, info) = validated(source).map_err(|e| e.message)?;
+    let (module, info, canon) = validated_canon(source)?;
     let shader = Shader {
         name,
         module: &module,
         info: &info,
     };
-    let digest = digest(&shader.canon()?);
+    let digest = digest(&canon);
     Ok((shader.emit(digest)?, digest))
 }
 
@@ -316,10 +373,17 @@ impl Shader<'_> {
         let _ = writeln!(out, "    pub const NAME: &str = {name:?};");
         let _ = writeln!(out, "    /// The interface digest this Rust binds against (LLP 1030 D8): entry points, bindings, layouts, inputs, outputs, overrides — never the text.");
         let _ = writeln!(out, "    pub const INTERFACE_DIGEST: u64 = {digest:#018x};");
-        let _ = writeln!(out, "    /// The shader module over the text the registry holds for `{name}` (`exact_gpu::shaders::set_shader`); empty until one is registered, which the module refuses to create a surface before.");
+        let _ = writeln!(out, "    /// The registered `{name}` shader with f32 shading and no early depth test. Empty until registered.");
         let _ = writeln!(
             out,
             "    pub fn module() -> wgpu::ShaderModuleDescriptor<'static> {{ ::exact_gpu::shaders::shader_module(NAME) }}"
+        );
+        // A named-field struct called module_for occupies the type namespace.
+        // Generated constants are uppercase, so the function needs no reserved name.
+        let _ = writeln!(out, "    /// Pass `device.features()` to specialize shading and early depth for the device.");
+        let _ = writeln!(
+            out,
+            "    pub fn module_for(features: wgpu::Features) -> wgpu::ShaderModuleDescriptor<'static> {{ ::exact_gpu::shaders::shader_module_for(NAME, features) }}"
         );
         let mut names = Names::module();
         self.emit_entries(&mut out)?;

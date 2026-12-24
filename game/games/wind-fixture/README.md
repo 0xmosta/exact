@@ -11,11 +11,14 @@ game_render::Wind, shaders = game_render::shaders::SHADERS)`.
   (`exact-game-render:material`, `exact-game-render:material_shadows`) and
   `render/wgsl/wind.wgsl` in front of each, so they are ordinary shader assets.
 - `render/shaders/sky.wgsl`: a dusk sky in the background stage, after
-  `exact-game-render:frame`.
+  `exact-game-render:frame`. The first prelude, `render/wgsl/optional.wgsl`,
+  opts only the sky into specialization. The hook passes `gpu.device.features()` to
+  `shaders::sky::module_for`. Where granted, early depth skips the sky behind
+  reeds and the ground, and half precision blends the gradient. Directions and
+  exposure stay in f32.
 - `render/build.rs` reflects the inventory the game bake assembled
   (`EXACT_GAME_SHADERS`, each shader after its preludes), so `shaders::SHADERS` and
-  `<name>::module()` match what hosts register; nothing is assembled at run time,
-  and every shader reloads live.
+  the generated descriptors match what hosts register. Every shader reloads live.
 
 The wind is presentation: it reads simulation time and never moves an entity. Its
 strength is a `#[derive(Presentation)] Gust` that `Game::present` rebuilds from the

@@ -13,6 +13,7 @@
     ],
     "shaderPreludes": {
       "sky": [
+        "render/wgsl/optional.wgsl",
         "exact-game-render:frame"
       ],
       "wind_forward": [

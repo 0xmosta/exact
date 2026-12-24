@@ -7,8 +7,8 @@ use exact_gpu::wgpu;
 
 /// The shader inventory (game.render.shaders): every shader under `shaders/`
 /// after its declared preludes (app.json gpu.shaderPreludes), reflected at
-/// build. The text travels as assets and reloads live; `<name>::module()`
-/// reads the registered text, so nothing is assembled at run time.
+/// build. Both `module()` and `module_for()` read the current registered text
+/// so edits to any shader reload live.
 pub mod shaders {
     include!(concat!(env!("OUT_DIR"), "/shaders.rs"));
 }
@@ -40,7 +40,7 @@ impl Wind {
         };
         let ready = [shaders::wind_forward::NAME, shaders::wind_shadow::NAME]
             .iter()
-            .all(|name| exact_gpu::shaders::shader_source(name).is_some());
+            .all(|name| exact_gpu::shaders::shader_digest(name).is_some());
         if !ready {
             return;
         }
@@ -112,10 +112,12 @@ impl Hooks for Wind {
             gpu.queue.write_buffer(uniform, 0, &words);
             self.work.upload_bytes += words.len() as u64;
         }
-        if exact_gpu::shaders::shader_source(shaders::sky::NAME).is_some() {
+        if exact_gpu::shaders::shader_digest(shaders::sky::NAME).is_some() {
             self.sky
                 .update(gpu.device, view.time.shader_generation, || {
-                    let module = gpu.device.create_shader_module(shaders::sky::module());
+                    let module = gpu
+                        .device
+                        .create_shader_module(shaders::sky::module_for(gpu.device.features()));
                     let layout =
                         gpu.device
                             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

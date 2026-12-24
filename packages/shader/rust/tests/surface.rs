@@ -76,7 +76,11 @@ fn a_fragment_file_draws_encoded_srgb_with_opaque_alpha() {
         return;
     };
     let mut surface = load(
-        "@fragment fn solid() -> @location(0) vec4f { return vec4f(0.25, 0.5, 0.75, 0.0); }",
+        "alias shading = f32;
+        @fragment fn solid(@builtin(position) position: vec4f) -> @location(0) vec4f {
+            let x: shading = position.x;
+            return vec4f(fract(x) * 0.5, 0.5, 0.75, 0.0);
+        }",
         None,
         &[],
     );

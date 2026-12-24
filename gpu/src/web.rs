@@ -305,6 +305,17 @@ pub async fn shader_check(name: &str, text: &str) -> bool {
         ERROR.with(|s| *s.borrow_mut() = format!("unknown shader `{name}` or GPU unavailable"));
         return false;
     };
+    if let Err(error) = crate::shaders::validate_shader(name, text, None) {
+        ERROR.with(|s| *s.borrow_mut() = error);
+        return false;
+    }
+    crate::shaders::check_variants(text, device.features(), async |source| {
+        check_variant(&device, name, source).await
+    })
+    .await
+}
+
+async fn check_variant(device: &wgpu::Device, name: &str, text: &str) -> bool {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(name),

@@ -69,19 +69,19 @@ pub(crate) fn shafts_source() -> String {
 /// The environment prefilter, a standalone module (ibl.rs).
 pub(crate) const ENVIRONMENT: &str = piece!("environment");
 
-/// frame.wgsl's declaration of the surface colour's float, and its half
-/// precision form, which caps a specular peak at 2048 to keep it finite.
-const SHADING_F32: &str = "alias shading = f32; const SHADING_LIMIT = 3.0e38;";
-const SHADING_F16: &str = "alias shading = f16; const SHADING_LIMIT = 2048.0;";
-/// A forward module with its surface colour arithmetic in half precision, for
-/// a device with SHADER_F16: a mobile GPU runs it at twice the rate in half the
-/// registers. Positions, depth, directions and shadows stay f32 (frame.wgsl).
+/// Specialize a forward module for `SHADER_F16` (surface colour arithmetic in
+/// half precision; geometry/depth/shadows stay `f32`). Keeps `@early_depth_test`
+/// because early-depth pieces are only appended when the device grants it.
 pub(crate) fn half_precision(source: &str) -> String {
+    let specialized = exact_gpu::shaders::specialize(
+        source,
+        wgpu::Features::SHADER_F16 | wgpu::Features::SHADER_EARLY_DEPTH_TEST,
+    );
     assert!(
-        source.contains(SHADING_F32),
+        matches!(specialized, std::borrow::Cow::Owned(_)),
         "a forward module declares `shading`"
     );
-    format!("enable f16;\n{}", source.replace(SHADING_F32, SHADING_F16))
+    specialized.into_owned()
 }
 
 /// `early`: with the forced-early-depth entry points (`forward_early.wgsl`), which

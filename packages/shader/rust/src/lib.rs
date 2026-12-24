@@ -217,6 +217,10 @@ impl Surface for Shader {
             let bytes = bytes.map_err(|e| format!("could not load shader: {e:?}"))?;
             let text =
                 std::str::from_utf8(bytes).map_err(|e| format!("expected UTF-8 WGSL: {e}"))?;
+            // The canvas compiles this asset verbatim, as Contract inspects it.
+            #[cfg(not(target_arch = "wasm32"))]
+            exact_gpu::shaders::inspect(text).map_err(|e| e.message)?;
+            #[cfg(target_arch = "wasm32")]
             exact_gpu::shaders::validate_shader(name, text, None)?;
             let layout = exact_shader_uniforms::parse(text).map_err(|e| e.to_string())?;
             Ok(Source {
