@@ -496,12 +496,11 @@ fn hook_gpu_exposes_pipeline_cache_and_accumulates_hook_pipeline_work() {
     {
         assert!(!has_cache);
     }
-    let base = s
-        .renderer_for_test()
-        .unwrap()
-        .residency_work()
-        .pipeline_creations;
-    assert_eq!(s.renderer_for_test().unwrap().pipeline_cache_work(), base);
+    // The cube's forward pipeline can finish compiling on a later hook frame.
+    let renderer = s.renderer_for_test().unwrap();
+    renderer.pipelines.wait_specializations();
+    let base = renderer.residency_work().pipeline_creations;
+    assert_eq!(renderer.pipeline_cache_work(), base);
 
     // Frame 2: hook reports 2 created pipelines -> cache work increases by 2, residency unchanged.
     s.hooks.work = Some(HookWork {

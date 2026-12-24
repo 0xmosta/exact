@@ -1,0 +1,12 @@
+{
+  "game": {
+    "render": {
+      "crate": "glass-fixture-render",
+      "hooks": "Glass",
+      "shaders": "shaders::SHADERS"
+    }
+  },
+  "gpu": {
+    "shaderRoots": ["render/shaders"]
+  }
+}

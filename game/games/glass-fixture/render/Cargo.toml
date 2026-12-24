@@ -1,0 +1,14 @@
+[package]
+name = "glass-fixture-render"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+workspace = "../.shells"
+
+[dependencies]
+exact-game-render.workspace = true
+exact-gpu.workspace = true
+glass-fixture-logic = { path = "../logic" }
+
+[build-dependencies]
+exact-gpu-reflect.workspace = true

@@ -638,15 +638,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         view: &crate::FrameView<'_>,
     ) -> Result<(), RenderError> {
         let targets = self.hook_targets.as_ref().unwrap();
-        if targets.resolve_depth(
-            encoder,
-            &self.queue,
-            frame,
-            state.size,
-            true,
-            self.depth_split(),
-        ) && frame.timestamps.is_some()
-        {
+        if targets.resolve_depth(encoder, frame, state.size, true) && frame.timestamps.is_some() {
             self.mark(22);
         }
         state.draws += 1;
@@ -716,14 +708,8 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         view: &crate::FrameView<'_>,
     ) -> Result<(), RenderError> {
         if let Some(targets) = &self.hook_targets {
-            if targets.resolve_depth(
-                encoder,
-                &self.queue,
-                frame,
-                state.size,
-                false,
-                self.depth_split(),
-            ) && frame.timestamps.is_some()
+            if targets.resolve_depth(encoder, frame, state.size, false)
+                && frame.timestamps.is_some()
             {
                 self.mark(23);
             }
@@ -797,7 +783,8 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             0,
             self.hook_targets
                 .as_ref()
-                .map_or(&self.targets.tone_bind, |t| t.tone(&self.targets.tone_bind)),
+                .and_then(|t| t.tone())
+                .unwrap_or(&self.targets.tone_bind),
             &[],
         );
         pass.draw(0..3, 0..1);

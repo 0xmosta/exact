@@ -647,4 +647,10 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
     ) -> Option<&mut crate::renderer::RendererWithAssets<ASSETS>> {
         self.render.as_mut().map(|(renderer, _)| renderer)
     }
+    pub(crate) fn render_hooks_mut(&mut self) -> &mut H {
+        &mut self.hooks
+    }
+    pub(crate) fn stats_for_test(&self) -> crate::Stats {
+        self.perf.stats
+    }
 }

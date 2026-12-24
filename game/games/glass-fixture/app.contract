@@ -1,0 +1,25 @@
+component GlassFixture
+  state glass = true
+  state grade = true
+  state depth = true
+  state single = false
+  action toggleGlass
+    glass = !glass
+  action toggleGrade
+    grade = !grade
+  action toggleDepth
+    depth = !depth
+  action toggleSamples
+    single = !single
+  view
+    main width="100%" height="100%" display="flex" flex-direction="column"
+      row gap=8 padding=8 flex-wrap="wrap"
+        button press=toggleGlass testId="glass"
+          text (glass ? "Glass on" : "Glass off")
+        button press=toggleGrade testId="grade"
+          text (grade ? "Grade on" : "Grade off")
+        button press=toggleDepth testId="depth" disabled=(!grade)
+          text (depth ? "Depth on" : "Depth off")
+        button press=toggleSamples testId="samples"
+          text (single ? "1× MSAA" : "4× MSAA")
+      canvas surface=world(glass=glass, grade=grade, depth=depth, single=single) testId="world" width="100%" flex=1

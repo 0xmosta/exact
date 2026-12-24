@@ -136,8 +136,9 @@ impl Targets {
         retained: bool,
         samples: u32,
     ) -> Self {
-        let texture =
-            |format, sample_count, usage| attachment(device, size, format, sample_count, usage);
+        let texture = |format, sample_count, usage| {
+            attachment(device, "game offscreen", size, format, sample_count, usage)
+        };
         let depth = texture(
             wgpu::TextureFormat::Depth32Float,
             samples,
@@ -169,20 +170,7 @@ impl Targets {
                     },
             )
         };
-        let tone_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("game tonemap"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&resolved),
-                },
-            ],
-        });
+        let tone_bind = tone_binding(device, layout, uniform, &resolved);
         Self {
             size,
             retained,
@@ -206,6 +194,7 @@ impl Targets {
             } else {
                 attachment(
                     device,
+                    "game look colour",
                     self.size,
                     wgpu::TextureFormat::Rgba16Float,
                     self.samples,
@@ -214,6 +203,7 @@ impl Targets {
             },
             depth: attachment(
                 device,
+                "game look depth",
                 self.size,
                 wgpu::TextureFormat::Depth32Float,
                 self.samples,
@@ -225,8 +215,31 @@ impl Targets {
     }
 }
 
-fn attachment(
+pub(crate) fn tone_binding(
     device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    source: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("game tonemap"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(source),
+            },
+        ],
+    })
+}
+
+pub(crate) fn attachment(
+    device: &wgpu::Device,
+    label: &str,
     size: (u32, u32),
     format: wgpu::TextureFormat,
     sample_count: u32,
@@ -234,7 +247,7 @@ fn attachment(
 ) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
-            label: Some("game offscreen"),
+            label: Some(label),
             size: wgpu::Extent3d {
                 width: size.0,
                 height: size.1,

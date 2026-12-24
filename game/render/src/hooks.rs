@@ -257,6 +257,11 @@ pub struct FrameView<'a> {
     pub depth_format: wgpu::TextureFormat,
     /// Geometry pipeline sample count. Fullscreen post uses one sample.
     pub sample_count: u32,
+    /// Cache key for this canvas's `SceneCopy` and `PostInputs` bind groups.
+    /// Zero during `prepare`. From `compute` onward it is nonzero and advances
+    /// when a view changes, including when an optional depth input appears or
+    /// disappears. Drop cached groups when their stage is off or the device is lost.
+    pub targets_generation: u64,
     /// The quality rung this frame draws at (`quality::Rung::level`): `Game::quality`
     /// resolved against the device's tier, `High` until a binding resolves it.
     pub rung: exact_gpu::GpuTier,
@@ -344,18 +349,21 @@ impl<'a> HookGpu<'a> {
     }
 }
 
-/// Immutable pre-surface inputs. Linear depth is positive view-space Z; zero is sky.
+/// Opaque scene before the surface pass. Linear depth is positive view-space Z, or zero for sky.
 pub struct SceneCopy<'a> {
     /// Resolved linear HDR colour, distinct from the continuation's resolve target.
+    /// Sample only in `surface`. With `HDR_POST`, `post` overwrites this texture.
     pub color: &'a wgpu::TextureView,
     /// R32Float nearest-sample linear view depth. Sample with textureLoad.
     pub depth: &'a wgpu::TextureView,
 }
-/// Fullscreen post inputs. Output must be completely written over the active rectangle.
+/// Fullscreen post inputs and output.
 pub struct PostInputs<'a> {
     /// Final resolved linear HDR scene.
     pub input: &'a wgpu::TextureView,
-    /// Separate linear HDR output consumed by both bloom and tone.
+    /// Linear HDR output distinct from `input`, consumed by both bloom and tone.
+    /// Write the full active rectangle. The texture can share storage with
+    /// `SceneCopy::color` and is valid only until the next forward pass.
     pub output: &'a wgpu::TextureView,
     /// Final linear depth, only when FINAL_DEPTH was requested.
     pub depth: Option<&'a wgpu::TextureView>,
@@ -520,7 +528,7 @@ pub trait Hooks: Default {
     ) -> Result<(), RenderError> {
         Ok(())
     }
-    /// Refracting geometry in the 4× continuation, with writable depth.
+    /// Refracting geometry in the forward pass continuation, with writable depth.
     fn surface(
         &mut self,
         _pass: &mut wgpu::RenderPass<'_>,

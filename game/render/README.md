@@ -269,14 +269,31 @@ handlers, and peak buffered answer bytes.
 
 ### Render stages
 
-Stages are compute before shadows, opaque, `background` after sky for blended
-geometry that draws without sampling the scene, `surface` for geometry that
-samples the scene copy, and optional HDR post before bloom/tone. Geometry uses
-`Game::samples` (`Game::SAMPLES`, 4× MSAA by default; one under the `Low` rung of `Game::quality`); hooks use `FrameView.sample_count`. `SCENE_COPY` supplies resolved HDR and positive view-space depth (zero for
-sky); `FINAL_DEPTH` requests final sampled depth independently; `HDR_POST` supplies
-a distinct HDR output. Respect the active rectangle inside bucketed textures.
-The refractor writes depth. Transparent objects behind it and intersecting
-refractors are outside this first composition contract.
+The hook stages run in order. Compute runs before shadows. After opaque geometry
+and sky, `background` draws blended geometry. The engine can then take an opaque
+snapshot for `surface`, followed by `post` before bloom and tone. Geometry uses
+`FrameView.sample_count` from `Game::samples` (4× MSAA by default, 1× at the low
+quality rung). Post always uses one sample.
+
+- `SCENE_COPY` supplies resolved HDR colour and positive view-space depth, zero
+  for sky. Sample `SceneCopy.color` only during `surface`. The refractor writes
+  depth. Transparent objects behind it and intersecting refractors are unsupported.
+- `FINAL_DEPTH` independently requests the final depth for `post`.
+- `HDR_POST` supplies an HDR output distinct from `PostInputs.input`. Write the
+  whole active rectangle. The output reuses the snapshot after `surface` and
+  stays valid until the next forward pass.
+
+Cache bind groups by `FrameView.targets_generation` within one canvas. It is
+zero during `prepare`, before `needs` settles the inputs. From `compute` onward
+the key changes when the views change, including the presence of either depth
+input. Use `pixels` for the active rectangle even when the allocation and key
+stay the same. Drop a stage's bindings when you disable it so they release
+their textures. Drop all GPU state on device loss.
+
+[Glass fixture](../games/glass-fixture/render/src/lib.rs) dims a glowing cube
+behind tinted glass and grades the image using both depths. Its four controls
+toggle glass, grading, final depth and MSAA. Run its pixel and binding checks
+with `bun game/app/shells.mjs game/games/glass-fixture --test`.
 
 `CustomMaterial` replaces a loaded opaque, unskinned model material. The engine
 owns geometry/draws and a compact per-instance `data` word; the game supplies paired

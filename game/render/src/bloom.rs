@@ -154,6 +154,7 @@ pub(crate) struct BloomTargets {
     pub levels: Vec<wgpu::TextureView>,
     pub binds: Vec<wgpu::BindGroup>,
     source: wgpu::BindGroup,
+    sampler: wgpu::Sampler,
     sampling: wgpu::Buffer,
     /// Last logical size uploaded to `sampling` and its octave dimensions.
     sampling_cache: Option<Sampling>,
@@ -161,6 +162,42 @@ pub(crate) struct BloomTargets {
     /// size each side (`BloomPipelines::bright_split`), and the join's bindings.
     split: [wgpu::TextureView; 2],
     join: wgpu::BindGroup,
+}
+
+fn bloom_bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    sampling: &wgpu::Buffer,
+    sampler: &wgpu::Sampler,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("game bloom source"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: sampling,
+                    offset: 0,
+                    size: std::num::NonZeroU64::new(16),
+                }),
+            },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
 }
 
 impl BloomTargets {
@@ -188,32 +225,14 @@ impl BloomTargets {
             mapped_at_creation: false,
         });
         let bind = |view: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("game bloom source"),
-                layout: &pipelines.bloom_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &sampling,
-                            offset: 0,
-                            size: std::num::NonZeroU64::new(16),
-                        }),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            })
+            bloom_bind(
+                device,
+                &pipelines.bloom_layout,
+                uniform,
+                &sampling,
+                &sampler,
+                view,
+            )
         };
         let source = bind(hdr);
         let split = ["odd", "even"].map(|_| {
@@ -298,11 +317,30 @@ impl BloomTargets {
             levels,
             binds,
             source,
+            sampler,
             sampling,
             sampling_cache: None,
             split,
             join,
         }
+    }
+
+    /// Rebind the bright pass's HDR input when `HDR_POST` toggles without reallocating octaves.
+    pub fn set_source(
+        &mut self,
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        uniform: &wgpu::Buffer,
+        hdr: &wgpu::TextureView,
+    ) {
+        self.source = bloom_bind(
+            device,
+            &pipelines.bloom_layout,
+            uniform,
+            &self.sampling,
+            &self.sampler,
+            hdr,
+        );
     }
 
     pub fn encode(
