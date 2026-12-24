@@ -2080,6 +2080,22 @@ framework's dSYMs in `<name>.dSYMs/Watch/`. Mac builds keep module library and
 framework dSYMs outside the app too, including the bare products' shared runtime
 at `<namespace>/ExactCore.framework.dSYM`.
 
+When Exact Build advertises symbols, `bun exact.mjs share` prints the path to
+`.exact/share/<app>-<build-id>.dSYM.zip`. If that name is taken, `share`
+reuses an identical archive or adds a number before `.dSYM.zip`, starting
+with `.2`. Only the IPA goes to AppDrop.
+Unzip each build's archive in its own directory. Match the UUID from
+`dwarfdump --uuid app.dSYM` to the app image in the crash report. For a
+framework, check its bundle under `app.dSYMs/` against that framework's UUID.
+
+An Exact Build service advertises the archive in the successful build status
+with `"dSYM": {"path": "/<id>.dSYM.zip", "bytes": 12345}`, using the ZIP's
+byte count. Serve that path with the same authorization and retention as the
+IPA. Include `app.dSYM` and any `app.dSYMs/` beside it. Before upload,
+`share` checks the byte count and looks for the DWARF files for the phone
+app, any Watch companion, and their frameworks and extensions.
+If the field is absent, `share` downloads only the IPA.
+
 To keep Spotlight from indexing build intermediates on your Mac, add the checkout's
 or app's `target/` directory to Spotlight's Search Privacy settings. Keep the release
 dSYMs for the executable, frameworks and extensions in an indexed archive so Xcode can

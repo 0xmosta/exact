@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { zipSync } from 'fflate';
 import { buildIpa, exactBuildReason, sdkSource } from './exact-build.mjs';
 import { createApp } from '../game/new.mjs';
 
@@ -30,9 +31,20 @@ test('share builds on Exact Build only with EXACT_EXPERIMENTAL=1, and then with 
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share signs in, builds on Exact Build with its build number, and passes the IPA to AppDrop', async () => {
+const appFile = { 'Payload/Shared.app/Shared': Buffer.from('app') };
+const ipaFiles = {
+  ...appFile,
+  'Payload/Shared.app/Frameworks/Kit.framework/Kit': Buffer.from('framework'),
+};
+const appSymbols = 'app.dSYM/Contents/Resources/DWARF/Shared';
+const kitSymbols = 'app.dSYMs/Kit.framework.dSYM/Contents/Resources/DWARF/Kit';
+
+test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share keeps the dSYMs for each build and sends only the IPA to AppDrop', async () => {
   const scratch = mkdtempSync(resolve(tmpdir(), 'exact-build-share-'));
-  const ipa = Buffer.from('PK\x03\x04 an IPA from the service');
+  const ipa = zipSync(ipaFiles);
+  const symbols = new Map(['b1', 'b2'].map(id => [id, Buffer.from(zipSync({
+    [appSymbols]: Buffer.from(`app ${id}`), [kitSymbols]: Buffer.from(`kit ${id}`),
+  }))]));
   const builds = [], blobs = new Set(), seen = [], auths = new Set();
   let polls = 0;
   const server = Bun.serve({
@@ -60,8 +72,12 @@ test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share signs in, builds on 
         while (data.length) { const end = data.indexOf(10), [id, size] = data.subarray(0, end).toString().split(' '); blobs.add(id); data = data.subarray(end + 1 + Number(size)); }
         return Response.json({ ok: true });
       }
-      if (/^\/b\d+\/$/.test(url.pathname)) return Response.json(++polls % 2 ? { status: 'building' } : { status: 'succeeded', bytes: ipa.length, repacked: false });
-      if (/^\/b\d+\.ipa$/.test(url.pathname)) return new Response(ipa);
+      const id = `b${builds.length}`;
+      if (url.pathname === `/${id}/`) return Response.json(++polls % 2 ? { status: 'building' } : {
+        status: 'succeeded', bytes: ipa.length, repacked: false, dSYM: { path: `/${id}.dSYM.zip`, bytes: symbols.get(id).length },
+      });
+      if (url.pathname === `/${id}.dSYM.zip`) return new Response(symbols.get(id));
+      if (url.pathname === `/${id}.ipa`) return new Response(ipa);
       return Response.json({ error: 'Not found' }, { status: 404 });
     },
   });
@@ -131,8 +147,10 @@ test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share signs in, builds on 
     expect(Object.keys(builds[0].files).some((path) => /^shared\/(\.exact|node_modules)\//.test(path))).toBe(false);
     expect(readFileSync(resolve(scratch, 'uploaded'), 'utf8').trim()).toBe(String(ipa.length));
     // The link is labelled with the version the build carries, EXACT_VERSION's for an app.json that names none
-    expect(JSON.parse(readFileSync(resolve(scratch, 'uploaded-args'), 'utf8'))).toEqual(expect.arrayContaining(['--label', '9.7.1']));
+    expect(JSON.parse(readFileSync(resolve(scratch, 'uploaded-args'), 'utf8'))).toEqual(['--label', '9.7.1', '--json']);
     expect(JSON.parse(readFileSync(resolve(app, '.exact/exact-build.json'), 'utf8'))).toEqual({ url: server.url.origin, id: 'b1' });
+    const output = resolve(app, '.exact/share');
+    expect(shared.stderr).toContain('shared-b1.dSYM.zip');
 
     // The next build, a release one, names no base and sends only the blob the service lacks, the changed app.contract.
     // (--new-link: AppDrop itself is not stood in for, and an update asks it for the link's last build.)
@@ -144,12 +162,108 @@ test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share signs in, builds on 
     expect(builds[1].query.base).toBeUndefined();
     expect(seen.filter((line) => line === 'POST /blobs').length).toBe(before + 1);
     expect(builds[1].missing).toBe(1);
+    expect(Object.keys(builds[1].files).some(path => path.endsWith('.dSYM.zip'))).toBe(false);
+    expect(readdirSync(output).sort()).toEqual(['shared-b1.dSYM.zip', 'shared-b2.dSYM.zip']);
+    for (const [id, bytes] of symbols) expect(readFileSync(resolve(output, `shared-${id}.dSYM.zip`))).toEqual(bytes);
+    expect(seen.filter(line => line.endsWith('.dSYM.zip'))).toEqual(['GET /b1.dSYM.zip', 'GET /b2.dSYM.zip']);
     expect(auths.has(`Bearer ${official}`)).toBe(false);
   } finally {
     server.stop(true);
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 240_000);
+
+test('share checks advertised symbols against the IPA and keeps each distinct archive', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-build-symbols-'));
+  const checkout = resolve(dir, 'sdk'), app = { dir: resolve(dir, 'app') };
+  const output = resolve(app.dir, '.exact/share'), ipa = resolve(output, 'Shared.ipa');
+  const record = resolve(app.dir, '.exact/exact-build.json');
+  const path = '/job.dSYM.zip';
+  let dSYM, archive, payload = zipSync(ipaFiles);
+  const downloads = [];
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === '/service/build') return Response.json({ id: 'job', missing: [] });
+      if (url.pathname === '/service/job/') return Response.json({ status: 'succeeded', bytes: payload.length, dSYM });
+      if (url.pathname === '/service/job.ipa') return new Response(payload);
+      downloads.push(url.pathname);
+      return archive ? new Response(archive) : new Response(null, { status: 404 });
+    },
+  });
+  try {
+    mkdirSync(checkout);
+    for (const args of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'sdk', '--allow-empty']]) {
+      expect(spawnSync('git', args, { cwd: checkout }).status).toBe(0);
+    }
+    mkdirSync(output, { recursive: true });
+    const base = `${server.url.origin}/service`, env = { HOME: dir, EXACT_BUILD_URL: base };
+    writeFileSync(resolve(dir, `.exact-build-token-${new Bun.CryptoHasher('sha256').update(base).digest('hex').slice(0, 16)}`), 't'.repeat(40));
+    const build = () => buildIpa(app, ipa, { checkout, env, options: { profile: 'release' } });
+    await build();
+    expect(readFileSync(ipa)).toEqual(Buffer.from(payload));
+    expect(downloads).toEqual([]);
+    writeFileSync(ipa, 'previous IPA');
+    writeFileSync(record, '{"id":"previous"}');
+    const refused = async (metadata, data, error) => {
+      dSYM = metadata;
+      archive = data;
+      await expect(build()).rejects.toThrow(error);
+      expect(readdirSync(output)).toEqual(['Shared.ipa']);
+      expect(readFileSync(ipa, 'utf8')).toBe('previous IPA');
+      expect(readFileSync(record, 'utf8')).toBe('{"id":"previous"}');
+    };
+    await refused({ path: '/other.dSYM.zip', bytes: 1 }, null, /dSYM/);
+    await refused({ path, bytes: 0 }, null, /dSYM/);
+    expect(downloads).toEqual([]);
+    await refused({ path, bytes: 5 }, null, /404/);
+    await refused({ path, bytes: 5 }, 'cut', /dSYM.*3.*5/);
+    await refused({ path, bytes: 4 }, 'oops', /dSYM/);
+    for (const [file, missing] of [[appSymbols, /Kit/], [kitSymbols, /Shared/]]) {
+      const data = zipSync({ [file]: Buffer.from('symbols') });
+      await refused({ path, bytes: data.length }, data, missing);
+    }
+    archive = zipSync({ [appSymbols]: Buffer.from('app symbols') });
+    dSYM = { path, bytes: archive.length };
+    payload = zipSync({ 'Payload/Shared.app/Info.plist': Buffer.from('plist') });
+    await refused(dSYM, archive, /app executable/);
+    expect(downloads).toEqual(Array(6).fill('/service/job.dSYM.zip'));
+
+    // The phone and watch can each have a widget extension with the same name.
+    const files = { ...appFile }, symbols = { [appSymbols]: Buffer.from('app symbols') };
+    for (const [file, bundle, name] of [
+      ['Watch/Shared.app/Frameworks/ExactCore.framework/ExactCore', 'Watch/ExactCore.framework', 'ExactCore'],
+      ['Watch/Shared.app/ExactWatch', 'Watch/ExactWatch.app', 'ExactWatch'],
+      ['PlugIns/ExactWidgets.appex/ExactWidgets', 'ExactWidgets.appex', 'ExactWidgets'],
+      ['Watch/Shared.app/PlugIns/ExactWidgets.appex/ExactWidgets', 'Watch/ExactWidgets.appex', 'ExactWidgets'],
+    ]) {
+      files[`Payload/Shared.app/${file}`] = Buffer.from(name);
+      payload = zipSync(files);
+      const incomplete = zipSync(symbols);
+      await refused({ path, bytes: incomplete.length }, incomplete, bundle);
+      symbols[`app.dSYMs/${bundle}.dSYM/Contents/Resources/DWARF/${name}`] = Buffer.from(name);
+    }
+    archive = zipSync(symbols);
+    dSYM = { path, bytes: archive.length };
+    await build();
+    expect(readFileSync(resolve(output, 'Shared-job.dSYM.zip'))).toEqual(Buffer.from(archive));
+
+    // Another service can issue the same id. A retry can return the same archive.
+    const first = Buffer.from(archive);
+    payload = zipSync(appFile);
+    archive = zipSync({ [appSymbols]: Buffer.from('new symbols') });
+    dSYM = { path, bytes: archive.length };
+    await build();
+    await build();
+    expect(readFileSync(resolve(output, 'Shared-job.dSYM.zip'))).toEqual(first);
+    expect(readFileSync(resolve(output, 'Shared-job.2.dSYM.zip'))).toEqual(Buffer.from(archive));
+    expect(readdirSync(output)).toHaveLength(3);
+  } finally {
+    server.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
 
 // A checkout's changes go as a patch whether it is a clone or a linked worktree (whose `.git` is a file naming its Git
 // directory), and a Git step that fails says so instead of sending a wrong patch.

@@ -7,7 +7,7 @@
 // that snapshot. The service's last build of the app is the next one's base (`.exact/exact-build.json`), which it
 // repacks in seconds when nothing native changed. The token, from an Expo device login, is ~/.exact-build-token.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
@@ -60,7 +60,7 @@ export function exactBuildReason(env = process.env, os = process.platform, run =
  *  with no Retry-After, a 504 or a connection that drops before the whole answer arrived. A POST is not sent again
  *  after any of those: the server may have taken it before it failed, and a second POST /build is a second build.
  *  Redirects are refused, so the token goes nowhere else. Throws the service's error, with the status as `status`. */
-async function call(base, path, { token, body, type, say, encoding } = {}) {
+async function call(base, path, { token, body, type, say, encoding, binary } = {}) {
   const giveUp = Date.now() + 600_000, read = body === undefined;
   let restartEnds;
   const restarting = async (why) => {
@@ -79,7 +79,11 @@ async function call(base, path, { token, body, type, say, encoding } = {}) {
       });
       // A GET's body is read here, so a connection that drops partway through it is retried as one that drops before the
       // answer. A POST's answer is read by its caller and never retried.
-      if (read && response.ok) response = new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+      if (read && response.ok) {
+        const bytes = await response.arrayBuffer();
+        if (binary) return new Uint8Array(bytes);
+        response = new Response(bytes, { status: response.status, headers: response.headers });
+      }
     } catch (error) {
       // Bun puts the system error's code on the error, Node's fetch on its cause. Bun on macOS names a refused
       // connection ConnectionRefused.
@@ -202,6 +206,96 @@ export function appFiles(dir) {
   return { files, blobs, name };
 }
 
+/** Read the ZIP directory without inflating the app or its debug information. */
+async function zipEntries(bytes, label) {
+  const { unzipSync } = await import('fflate');
+  const files = new Set();
+  try {
+    unzipSync(bytes, { filter({ name, size, originalSize }) {
+      if (size && originalSize && !name.endsWith('/')) files.add(name.normalize());
+      return false;
+    } });
+  } catch {
+    throw new Error(`Exact Build returned an invalid ${label} ZIP. Retry the build.`);
+  }
+  return files;
+}
+
+function checkSymbols(ipa, symbols) {
+  const requireDwarf = (bundle, name) => {
+    if (!symbols.has(`${bundle}.dSYM/Contents/Resources/DWARF/${name}`))
+      throw new Error(`Exact Build's dSYM archive lacks symbols for ${name} in ${bundle}.dSYM. Retry the build.`);
+  };
+  let foundApp = false;
+  for (const file of ipa) {
+    const app = /^Payload\/([^/]+)\.app\/(.+)$/.exec(file);
+    if (!app) continue;
+    const [, name, path] = app;
+    if (path === name) {
+      // The worker archives app.ipa even when the executable has another name.
+      requireDwarf('app', name);
+      foundApp = true;
+      continue;
+    }
+    const watch = /^Watch\/[^/]+\.app\/(.+)$/.exec(path);
+    const image = watch ? watch[1] : path;
+    const dir = watch ? 'app.dSYMs/Watch' : 'app.dSYMs';
+    if (watch && image === 'ExactWatch') requireDwarf(`${dir}/ExactWatch.app`, image);
+    const product = /^(?:Frameworks|PlugIns)\/([^/]+)\.(framework|appex)\/\1$/.exec(image);
+    if (product) requireDwarf(`${dir}/${product[1]}.${product[2]}`, product[1]);
+  }
+  if (!foundApp) throw new Error('Exact Build returned an IPA without an app executable. Retry the build.');
+}
+
+function saveSymbols(stage, stem, archive) {
+  const zip = resolve(stage, 'app.dSYM.zip');
+  writeFileSync(zip, archive, { mode: 0o600 });
+  // Services can reuse an id. Publish the complete ZIP without replacing a previous build's symbols.
+  for (let n = 1; ; n++) {
+    const path = `${stem}${n === 1 ? '' : `.${n}`}.dSYM.zip`;
+    try {
+      linkSync(zip, path);
+      return path;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    const existing = lstatSync(path);
+    if (existing.isFile() && existing.size === archive.length && readFileSync(path).equals(archive)) return path;
+  }
+}
+
+async function downloadBuild(request, id, status, ipa, say) {
+  const { dSYM } = status, path = `/${id}.dSYM.zip`;
+  if (dSYM != null && (dSYM.path !== path || !Number.isSafeInteger(dSYM.bytes) || dSYM.bytes <= 0)) {
+    throw new Error(`Exact Build returned invalid dSYM metadata for ${id}. Expected ${path} and a positive byte count.`);
+  }
+  const download = async (route, expected, label) => {
+    const bytes = await request(route, { binary: true });
+    if (expected != null && bytes.length !== expected) {
+      throw new Error(`The ${label} from Exact Build has ${bytes.length} bytes. Expected ${expected}. Retry the build.`);
+    }
+    return bytes;
+  };
+  mkdirSync(dirname(ipa), { recursive: true });
+  const stage = mkdtempSync(resolve(dirname(ipa), '.download-'));
+  try {
+    const pending = resolve(stage, 'app.ipa');
+    const bytes = await download(`/${id}.ipa`, status.bytes, 'IPA');
+    writeFileSync(pending, bytes);
+    if (dSYM) {
+      const files = await zipEntries(bytes, 'IPA');
+      const archive = await download(path, dSYM.bytes, 'dSYM archive');
+      checkSymbols(files, await zipEntries(archive, 'dSYM'));
+      // share removes the IPA after upload and reuses its name on every build.
+      const saved = saveSymbols(stage, `${ipa.replace(/\.ipa$/, '')}-${id}`, archive);
+      say(`share: saved symbols in ${saved}`);
+    }
+    renameSync(pending, ipa);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
 /** Build `app` (resolveApp's) on the service into `ipa`, with `options` (POST /build's query: build number, version
  *  and the rest), from `checkout`, the Exact checkout. Reports on `say`. Throws with `code`: `exact_build_login` when
  *  there is no token (a login was started: the error names its page), `build_failed` when the app did not build. */
@@ -249,11 +343,8 @@ export async function buildIpa(app, ipa, { checkout, options = {}, env = process
     if (Date.now() > deadline) throw Object.assign(new Error(`share: Exact Build build ${accepted.id} did not finish in 30 minutes`), { code: 'build_failed' });
   }
   for (const note of [status.note, status.sdk?.note]) if (note) say(`share: Exact Build: ${note}`);
-  const bytes = Buffer.from(await (await request(`/${accepted.id}.ipa`)).arrayBuffer());
-  if (status.bytes != null && bytes.length !== status.bytes) throw Object.assign(new Error(`share: the IPA from Exact Build is ${bytes.length} bytes, not the ${status.bytes} its status said`), { code: 'build_failed' });
-  mkdirSync(dirname(ipa), { recursive: true });
-  writeFileSync(`${ipa}.part`, bytes);
-  renameSync(`${ipa}.part`, ipa);
+  try { await downloadBuild(request, accepted.id, status, ipa, say); }
+  catch (error) { throw Object.assign(error, { code: 'build_failed' }); }
   writeFileSync(record, `${JSON.stringify({ url: base, id: accepted.id }, null, 2)}\n`);
   say(`share: built on Exact Build (${status.repacked ? 'repacked from the last build' : status.repackReason ? `full build: ${status.repackReason}` : 'full build'})`);
 }
