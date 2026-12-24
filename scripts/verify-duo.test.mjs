@@ -1,5 +1,6 @@
 // LLP 1188 D4: which Duo `verify ios` reads, how a screen is taken through its poses, and what the report says.
 import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -214,10 +215,69 @@ test('the report: what the other simulator did not say, by its pose; a test that
   expect([unread.lines.includes('iPhone Duo: not read (no iPhone Duo simulator here)'), unread.problems, unread.exit]).toEqual([true, 2, 0]);
 });
 
-test('verify.mjs imports resolveDuoChoice and readdirSync, and duoLeg honors boot-start abort ownership', async () => {
-  const verifySrc = readFileSync(resolve(import.meta.dir, 'verify.mjs'), 'utf8');
-  expect(verifySrc).toMatch(/import\s*\{[^}]*\breaddirSync\b[^}]*\}\s*from\s*'node:fs'/);
-  expect(verifySrc).toMatch(/import\s*\{[^}]*\bresolveDuoChoice\b[^}]*\}\s*from\s*'\.\/verify-duo\.mjs'/);
+test('verify ios finishes the phone drive and scroll probe before booting a separate Duo', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-verify-legs-')), preload = resolve(dir, 'devices.mjs');
+  try {
+    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "Test"\n');
+    writeFileSync(resolve(dir, 'layout.test.contract'), 'test "landscape" on ios\n  rotate landscapeLeft\n');
+    writeFileSync(preload, `
+      import { mock } from 'bun:test';
+      import * as child from 'node:child_process';
+      import { resolve } from 'node:path';
+      const patch = async (file, overrides) => {
+        const path = resolve(${JSON.stringify(import.meta.dir)}, file), original = { ...await import(path) };
+        mock.module(path, () => ({ ...original, ...overrides }));
+      };
+      const note = event => console.error('drive', event);
+      mock.module('node:child_process', () => ({ ...child, spawnSync: () => ({ stdout: '' }) }));
+      await patch('verify-semantics.mjs', { contractVerify: () => ({ done: Promise.resolve({ exit: 0 }) }) });
+      await patch('tools.mjs', { contractTool: () => null });
+      await patch('web-build.mjs', { privateNativeBuild: () => ({ seed() {}, close() {} }) });
+      await patch('agent-build.mjs', { buildFirst: async () => 0, nativeBuild: () => ({ missing: true }) });
+      await patch('evidence.mjs', { recordRun() {} });
+      await patch('../host/apple/devices.mjs', {
+        chooseSimulator: () => (${JSON.stringify(phone)}),
+        simulators: () => { note('discover'); return [${JSON.stringify(duo('Duo'))}]; },
+        simulatorAsync: async udid => { note('boot ' + udid); return { udid }; },
+        withSoftwareKeyboard: async () => ({ close() {} }),
+      });
+      await patch('../host/apple/touches.mjs', { holdAccessibilityRuntime: async () => ({ async release() { note('release'); } }) });
+      await patch('agent-launch.mjs', { simulatorDisplay: async (_, run) => run() });
+      await patch('duo/hinge.mjs', { hingeHelper: () => () => {} });
+      await patch('agent-test.mjs', { runTests: async ({ touch, atResult }) => {
+        note(process.env.EXACT_SIM + ' ' + touch);
+        const fails = process.env.EXACT_SIM === 'U-Duo';
+        const result = { name: 'landscape', index: 0, failures: fails ? ['missed tap'] : [] };
+        atResult(result);
+        return { passed: fails ? 0 : 1, failed: fails ? 1 : 0, results: [result] };
+      } });
+      await patch('agent.mjs', { open: async () => ({
+        host: 'ios', clock: async () => {}, state: async () => ({}), tree: async () => ({}),
+        op: async () => ({}), fold: async () => ({}),
+        logs: async () => ({}), layout: async () => ({}), close: async () => note('close'),
+      }) });
+      await patch('verify-ax.mjs', { axHere: async () => null });
+      await patch('agent-check.mjs', { checkOp: async () => ({
+        text: 'check ios · light: no findings', check: [{ viewport: { w: 390, h: 844 }, scheme: 'light', findings: [] }],
+      }) });
+      await patch('verify-scroll.mjs', {
+        tallContent: async () => true, scrollKey: async () => null,
+        scrollingIos: async () => { note('scroll'); return null; },
+      });
+    `);
+    const r = spawnSync(process.execPath, ['--preload', preload, resolve(import.meta.dir, 'verify.mjs'),
+      'ios', '--app', dir, '--sim', phone.udid, '--duo', 'U-Duo', '--touch', 'platform', '--json'], { encoding: 'utf8', timeout: 30_000 });
+    expect(r.error).toBeUndefined();
+    expect(r.stderr.match(/^drive .+$/gm), r.stdout + r.stderr).toEqual([
+      'drive U-pro platform', 'drive close', 'drive release', 'drive scroll',
+      'drive discover', 'drive boot U-Duo', 'drive close', 'drive U-Duo platform',
+    ]);
+    expect(JSON.parse(r.stdout).duo.failed).toEqual([{ name: 'landscape', file: 'layout.test.contract', index: 0, failures: ['missed tap'] }]);
+    expect(r.status).toBe(1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 35_000);
+
+test('duoLeg honors boot-start abort ownership', async () => {
   // A normal non-aborted boot failure clears bootAttempted so shutdown is not invoked.
   const shutdowns = [];
   const res = await duoLeg({
