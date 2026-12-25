@@ -304,21 +304,26 @@ export function refusedReplies(lines, { resources = false } = {}) {
   }
   return refused;
 }
-/** Assert a mutation's or resource's observed refusal, preserving only its matching journal lines for verify. */
+/** The journal lines `expect refusal` accounts for in verify. Each send is the test's own act, so a mutation's
+ * assertion takes its latest refusal. The runtime can ask a resource again between two test lines, so a resource's
+ * takes every refusal in `logs` for the same reason as its latest. */
 export function refusalExpectation(logs, target) {
-  const lines=Array.isArray(logs?.lines) ? logs.lines : [];
+  const lines=(Array.isArray(logs?.lines) ? logs.lines : []).map(String), expected=[];
+  let reason;
   for (let i=lines.length-1;i>=0;i--) {
     const why=refusedReplies([lines[i]], { resources: true }).get(target);
-    if (why==null) continue;
-    const expected=[String(lines[i])];
+    if (why==null || (reason!=null && why!==reason)) continue;
+    reason=why;
+    expected.push(lines[i]);
     // A failed reply's transaction line precedes the request's terminal failure.
-    for (let j=/\brequest \d+ \(/.test(String(lines[i])) ? i-1 : -1;j>=0;j--) {
-      const line=String(lines[j]).replace(/^t=\d+(?:\.\d+)?\s+/, '');
+    for (let j=/\brequest \d+ \(/.test(lines[i]) ? i-1 : -1;j>=0;j--) {
+      const line=lines[j].replace(/^t=\d+(?:\.\d+)?\s+/, '');
       if (/^request \d+ /.test(line)) break;
-      if (line.startsWith(`refused reply ${target};`) && line.endsWith(`: ${why}`)) { expected.push(String(lines[j])); break; }
+      if (line.startsWith(`refused reply ${target};`) && line.endsWith(`: ${why}`)) { expected.push(lines[j]); break; }
     }
-    return { expected };
+    if (refusedReplies([lines[i]]).has(target)) break; // a mutation
   }
+  if (expected.length) return { expected };
   return { message: `expected ${JSON.stringify(target)} to refuse, but no refused reply was observed; clock data or clock settle lands a request` };
 }
 

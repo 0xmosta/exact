@@ -1376,10 +1376,11 @@ drive checks each `always` line at boot and after each `tap`, `type`, `key`,
 `release source` step; it does not check `after` or `never refuses`.
 
 `expect refusal "saved"` names a mutation slot or a resource, after `clock data` or
-`clock settle` lands its send or request. It asserts one observed refusal since the previous such assertion for
-that slot or resource. Verify accepts that observed failure; other refusals remain findings. A refused
-send keeps the slot's prior value and skips its `then`; assert the rendered failure code
-or message as well.
+`clock settle` lands its send or request. It asserts an observed refusal since the previous
+such assertion for that slot or resource. Verify accepts a mutation's latest refusal, and
+every refusal of a resource for the same reason as its latest, because the runtime can ask a
+resource again between two test lines. Other refusals remain findings. A refused send keeps
+the slot's prior value and skips its `then`; assert the rendered failure code or message as well.
 
 Targets are driver test ids. A `testId` may hold `/`; `tap` reads `<node>/<part>` only when
 no live node carries the whole text as its `testId` or view id. `expect disabled "send"`
