@@ -821,6 +821,7 @@ package final class TextArea: NSTextView {
                 .foregroundColor: placeholderInk,
             ]
             if let owner {
+                attributes[.kern] = owner.fieldKern
                 attributes.merge(owner.fieldDecorationAttributes(currentColor: placeholderInk)) { _, next in next }
             }
             // Its lines are typed text's lines, by the line height typing takes.
@@ -1057,8 +1058,7 @@ extension NodeView {
         // base's start (natural) unless the author says otherwise.
         if isNativeTextControl || style["text_align"] != nil { paragraph.alignment = fieldAlignment }
         f.defaultParagraphStyle = paragraph
-        var attributes: [NSAttributedString.Key: Any] = [.paragraphStyle: paragraph]
-        if isNativeTextControl { attributes[.kern] = number("letter_spacing") }
+        let attributes: [NSAttributedString.Key: Any] = [.paragraphStyle: paragraph]
         f.textStorage?.addAttributes(attributes, range: NSRange(location: 0, length: (f.string as NSString).length))
         f.typingAttributes.merge(attributes) { _, authored in authored }
         applyTextAreaDecoration()
@@ -1066,7 +1066,7 @@ extension NodeView {
         f.needsDisplay = true
         layoutTextArea()
     }
-    /// Apply or clear composed `text-decoration-*` on a `textarea`: plain fields update
+    /// Apply or clear composed `text-decoration-*` and `letter-spacing` on a `textarea`: plain fields update
     /// storage and typing attributes (preserving selection and skipping marked IME text),
     /// while Markdown editors keep their storage attributes intact and redraw in `draw(_:)`.
     func applyTextAreaDecoration() {
@@ -1075,6 +1075,7 @@ extension NodeView {
             f.needsDisplay = true
             return
         }
+        spaceTextArea()
         if drawsFieldLines { f.needsDisplay = true }
         let wanted = fieldDecorationAttributes(currentColor: fieldInk)
         let full = NSRange(location: 0, length: (f.string as NSString).length)

@@ -1091,6 +1091,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // An authored `::placeholder` colour wins, its alpha its own (LLP 1104 D3).
         let ink = placeholderColor ?? (isNativeTextControl || ownColor("text_color") == nil ? ThemeRoles.color("placeholder", in: self, or: UIColor.placeholderText) : (f.textColor ?? SystemColor.canvasText).withAlphaComponent(0.30))
         var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+        attrs[.kern] = fieldKern
         attrs.merge(fieldDecorationAttributes(currentColor: ink)) { _, next in next }
         f.attributedPlaceholder = NSAttributedString(string: text, attributes: attrs)
     }

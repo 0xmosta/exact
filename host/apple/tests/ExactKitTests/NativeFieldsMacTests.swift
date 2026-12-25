@@ -280,6 +280,39 @@ final class NativeFieldsMacTests: XCTestCase {
         XCTAssertEqual(field.focusRingType, .exterior)
         XCTAssertEqual(field.frame, node.contentBox().insetBy(dx: -NodeView.editorPadding, dy: 0))
     }
+    /// A field draws its text with the `letter-spacing` it is measured with, typed or set, in either `appearance`;
+    /// with none, the font's own kerning stays, which a kern of 0 turns off.
+    func testAFieldsTextIsSpacedAsItIsMeasured() throws {
+        for kind in ["input", "textarea"] {
+            for appearance in ["auto", "none"] {
+                let session = ExactApp.shared.makeSession(label: "field-spacing"), said = "\(kind) \(appearance)"
+                defer { session.destroy() }
+                let node = NodeView(id: 1, kind: kind, presenter: session.presenter)
+                let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 380, height: 44), styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
+                window.contentView = node
+                for spacing in [2.0, 0] {
+                    node.applyStyle(["font_size": .number(17), "appearance": .string(appearance), "letter_spacing": .number(spacing)])
+                    node.applyProps(set: ["value": "ab \(spacing)", "placeholder": "Ask"], clear: [])
+                    node.applyFieldContent(["rect": [0.0, 0.0, 380.0, 44.0]])
+                    let wanted: CGFloat? = spacing == 0 ? nil : 2
+                    if let field = node.field {
+                        XCTAssertEqual(field.attributedStringValue.attribute(.kern, at: 0, effectiveRange: nil) as? CGFloat, wanted, said)
+                        XCTAssertEqual(field.placeholderAttributedString?.attribute(.kern, at: 0, effectiveRange: nil) as? CGFloat, wanted, said)
+                        XCTAssertTrue(window.makeFirstResponder(field), said)
+                        node.styleFieldEditor(try XCTUnwrap(field.currentEditor() as? NSTextView))
+                    }
+                    let editor = try XCTUnwrap(node.textArea ?? node.field?.currentEditor() as? NSTextView, said)
+                    editor.insertText("c", replacementRange: NSRange(location: editor.string.utf16.count, length: 0))
+                    for at in 0..<editor.string.utf16.count {
+                        XCTAssertEqual(editor.textStorage?.attribute(.kern, at: at, effectiveRange: nil) as? CGFloat, wanted, "\(said) \(spacing) at \(at)")
+                    }
+                    window.makeFirstResponder(nil)
+                }
+            }
+        }
+    }
     /// An input the author draws (`appearance: none`) centres its one line in
     /// a content box taller than it, as CSS does; AppKit's cell top-aligns it.
     func testAnAuthorDrawnInputCentresItsLine() throws {

@@ -403,6 +403,52 @@ final class NativeFieldsIOSTests: XCTestCase {
         XCTAssertNil(node.searchChrome, "appearance: none is the author's field")
         XCTAssertEqual(field.clearButtonMode, .never)
     }
+    /// A field draws its text with the `letter-spacing` it is measured with, typed or set, in either `appearance`;
+    /// with none, a textarea keeps the font's own kerning, which a kern of 0 turns off.
+    func testAFieldsTextIsSpacedAsItIsMeasured() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "typing needs a window") }
+        let window = UIWindow(windowScene: scene), text = "AVAVAV To We"
+        window.frame = scene.coordinateSpace.bounds
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for (kind, spacing) in [("textarea", 2.0), ("textarea", -0.34), ("textarea", 0), ("input", 2)] {
+            for appearance in ["auto", "none"] {
+                for typed in [true, false] {
+                    let session = ExactApp.shared.makeSession(label: "field-spacing")
+                    defer { session.destroy() }
+                    let node = NodeView(id: 1, kind: kind, presenter: session.presenter), said = "\(kind) \(appearance) \(spacing) \(typed)"
+                    node.frame = CGRect(x: 0, y: 100, width: 380, height: 44)
+                    window.addSubview(node)
+                    defer { node.removeFromSuperview() }
+                    node.applyStyle(["font_size": .number(17), "appearance": .string(appearance), "letter_spacing": .number(spacing)])
+                    node.applyProps(set: ["value": typed ? "" : text, "placeholder": "Ask"], clear: [])
+                    node.applyFieldContent(["rect": [0.0, 0.0, 380.0, 44.0]])
+                    let view: UIView & UITextInput = kind == "input" ? try XCTUnwrap(node.field) : try XCTUnwrap(node.textArea)
+                    XCTAssertTrue(view.becomeFirstResponder(), said)
+                    if typed { text.forEach { view.insertText(String($0)) } }
+                    let font = try XCTUnwrap(node.field?.font ?? node.textArea?.font)
+                    func expectSpaced(_ text: String, _ spacing: Double, _ said: String, line: UInt = #line) {
+                        window.layoutIfNeeded()
+                        var measured: [NSAttributedString.Key: Any] = [.font: font]
+                        if spacing != 0 { measured[.kern] = spacing }
+                        let drawn = view.caretRect(for: view.endOfDocument).minX - view.caretRect(for: view.beginningOfDocument).minX
+                        // The caret stands before the space that follows the last letter
+                        XCTAssertEqual(drawn, NSAttributedString(string: text, attributes: measured).size().width - spacing, accuracy: 1.5, said, line: line)
+                    }
+                    expectSpaced(text, spacing, said)
+                    if kind == "input" {
+                        XCTAssertEqual(node.field?.attributedPlaceholder?.attribute(.kern, at: 0, effectiveRange: nil) as? CGFloat, spacing, said)
+                    }
+                    // A spacing that comes while text is marked waits for the composition's end
+                    view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+                    node.applyStyle(["font_size": .number(17), "appearance": .string(appearance), "letter_spacing": .number(3)])
+                    XCTAssertNotNil(view.markedTextRange, said)
+                    view.unmarkText()
+                    expectSpaced(text + "か", 3, "\(said) composed")
+                }
+            }
+        }
+    }
     func testNativeTextareaExtendsTheFieldLookAndHonoursContentRect() throws {
         let session = ExactApp.shared.makeSession(label: "native-textarea-mappings")
         defer { session.destroy() }

@@ -191,7 +191,8 @@ extension NodeView {
         restyleFieldFocus()
         syncFieldSide()
         let decorated = !fieldDecorationAttributes(currentColor: fieldInk).isEmpty
-        if editingEditor == nil, native || decorated || fieldHadDecoration {
+        let spaced = fieldKern != nil || !isSpaced(field.attributedStringValue)
+        if editingEditor == nil, native || decorated || fieldHadDecoration || spaced {
             field.attributedStringValue = NSAttributedString(string: field.stringValue, attributes: fieldTextAttributes)
             fieldHadDecoration = decorated
         }
@@ -276,9 +277,9 @@ extension NodeView {
         var attrs: [NSAttributedString.Key: Any] = [
             .font: field?.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .regular)),
             .foregroundColor: ink,
-            .kern: number("letter_spacing"),
             .paragraphStyle: paragraph,
         ]
+        attrs[.kern] = fieldKern
         attrs.merge(fieldDecorationAttributes(currentColor: ink)) { _, next in next }
         return attrs
     }
@@ -315,17 +316,17 @@ extension NodeView {
         // `FieldEditor` (preserving TextKit 2) and AppKit's secure field editor.
         editor.showEditorLines(of: drawsFieldLines && editingEditor === editor ? self : nil)
         if !editor.hasMarkedText() {
-            if isNativeTextControl {
+            if isNativeTextControl || editor.typingAttributes[.kern] as? CGFloat != fieldKern || !isSpaced(editor.textStorage) {
                 let selected = editor.selectedRange()
                 let full = NSRange(location: 0, length: editor.string.utf16.count)
                 let attributes = fieldTextAttributes
                 if let storage = editor.textStorage, full.length > 0 {
                     storage.beginEditing()
-                    for key in Self.fieldDecorationKeys { storage.removeAttribute(key, range: full) }
+                    for key in Self.fieldDecorationKeys + [.kern] { storage.removeAttribute(key, range: full) }
                     storage.addAttributes(attributes, range: full)
                     storage.endEditing()
                 }
-                for key in Self.fieldDecorationKeys { editor.typingAttributes.removeValue(forKey: key) }
+                for key in Self.fieldDecorationKeys + [.kern] { editor.typingAttributes.removeValue(forKey: key) }
                 editor.typingAttributes.merge(attributes) { _, next in next }
                 fieldHadDecoration = !fieldDecorationAttributes(currentColor: fieldInk).isEmpty
                 if editor.selectedRange() != selected, NSMaxRange(selected) <= full.length {
@@ -563,6 +564,7 @@ extension NodeView {
         // An authored `::placeholder` colour wins, its alpha its own (LLP 1104 D3).
         let ink = placeholderColor ?? (isNativeTextControl ? ThemeRoles.color("placeholder", in: self, or: NSColor.placeholderTextColor) : (f.textColor ?? SystemColor.canvasText).withAlphaComponent(0.30))
         var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+        attrs[.kern] = fieldKern
         attrs.merge(fieldDecorationAttributes(currentColor: ink)) { _, next in next }
         let words = NSAttributedString(string: text, attributes: attrs)
         if f.placeholderAttributedString != words { keepingEditing(f) { f.placeholderAttributedString = words } }

@@ -299,6 +299,31 @@ extension NodeView {
         return FieldLines(underline: strokes.underline, strike: strokes.strike, underlineOffset: RunPaintRows(style).underlineOffset)
     }
 
+    /// A field's `letter-spacing` as its text's kern; nil where it has none, as in the text it is measured by
+    /// (`TextEngine`): a kern of 0 turns off the font's own kerning, and the text comes out wider than its box.
+    var fieldKern: CGFloat? {
+        let spacing = number("letter_spacing")
+        return spacing == 0 ? nil : spacing
+    }
+    /// Whether all of `text` has the field's kern.
+    func isSpaced(_ text: NSAttributedString?) -> Bool {
+        guard let text, text.length > 0 else { return true }
+        let all = NSRange(location: 0, length: text.length)
+        var same = NSRange()
+        return text.attribute(.kern, at: 0, longestEffectiveRange: &same, in: all) as? CGFloat == fieldKern && same == all
+    }
+    /// Spaces a plain `textarea`'s text and what is typed into it next (`applyTextAreaDecoration`).
+    /// A Markdown editor spaces its own (`MarkupEditor`).
+    func spaceTextArea() {
+        guard let f = textArea else { return }
+        if f.typingAttributes[.kern] as? CGFloat != fieldKern { f.typingAttributes[.kern] = fieldKern }
+        let storage: NSTextStorage? = f.textStorage
+        guard let storage, !isSpaced(storage) else { return }
+        let all = NSRange(location: 0, length: storage.length)
+        storage.removeAttribute(.kern, range: all)
+        if let fieldKern { storage.addAttribute(.kern, value: fieldKern, range: all) }
+    }
+
     /// Composed `text-decoration-*` attributes (`style` plus propagated in-flow ancestor lines,
     /// including active `:hover`/`:focus-visible` looks) for `input` and plain `textarea` controls.
     /// Omits strokes the field draws itself (`fieldDrawnLines`).

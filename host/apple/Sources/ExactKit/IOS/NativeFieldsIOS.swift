@@ -248,9 +248,11 @@ extension NodeView {
     /// whole text, a composition's marked text too, so not while one is
     /// marked: its end (`unmarkText`, `fieldChanged`) applies it.
     package func applyFieldDirection() {
-        let alignment = NSTextAlignment(rawValue: textAlignmentCode) ?? .left
+        let alignment = NSTextAlignment(rawValue: textAlignmentCode) ?? .left, spacing = number("letter_spacing")
         for f in [field, headerField].compactMap({ $0 }) where f.markedTextRange == nil {
             if f.textAlignment != alignment { f.textAlignment = alignment } // a stand-in's too: CSS's side, not UIKit's
+            // UIKit's own default is a kern of 0.
+            if f.defaultTextAttributes[.kern] as? CGFloat != spacing { f.defaultTextAttributes[.kern] = spacing }
             let paragraph = (f.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
             guard paragraph.baseWritingDirection != fieldBaseDirection || paragraph.alignment != alignment else { continue }
             paragraph.baseWritingDirection = fieldBaseDirection
@@ -350,9 +352,6 @@ extension NodeView {
         searchChrome?.backgroundColor = fieldGroundColor
         #endif
         field.tintColor = fieldTint
-        if isNativeTextControl {
-            field.defaultTextAttributes[.kern] = number("letter_spacing")
-        }
         layoutField()
     }
     /// An `input`'s tint, which colours UIKit's caret and selection handles:
