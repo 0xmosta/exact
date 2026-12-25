@@ -27,6 +27,41 @@ extension NodeView {
             if effect.isHidden != hidden { effect.isHidden = hidden }
             if effect.style != style { effect.style = style }
         }
+        syncScrollGround()
+    }
+
+    /// Over a hard edge, iOS 26 gives a bar's title and buttons the new look of a light or dark change at once only where
+    /// the scroll view has an opaque background of its own; over any other it waits for the page to scroll. The box's
+    /// colour is on the node's layer, under a clear scroll view, so a scroller with a hard edge has that colour on its
+    /// scroll view too, where it is one opaque colour and all the box paints: under the bars as well, which the box itself
+    /// does not paint (LLP 1123 D13). Any other scroll view stays clear.
+    func syncScrollGround() {
+        guard #available(iOS 26.0, tvOS 26.0, *), let sv = scroll else { return }
+        let hard = style["scroll_edge_effect_hard"] != nil
+            && [sv.topEdgeEffect, sv.leftEdgeEffect, sv.bottomEdgeEffect, sv.rightEdgeEffect].contains { $0.style == .hard && !$0.isHidden }
+        guard hard, let ground = plainGround(under: sv) else {
+            if sv.backgroundColor != .clear { sv.backgroundColor = .clear }
+            return
+        }
+        guard sv.layer.backgroundColor != ground else { return }
+        // Dynamic, so that UIKit has the new look's colour as it asks for it, before the box paints again
+        sv.backgroundColor = UIColor { [weak self] traits in
+            self?.cgColor("background_color", dark: traits.userInterfaceStyle == .dark).map { UIColor(cgColor: $0) } ?? .clear
+        }
+    }
+
+    /// The colour the box paints under `sv`, to its edges, where it is opaque in both looks and not animating, and the
+    /// scroll view would cover nothing else. A scroller that reaches under a bar has it on `boxFill`. A colour brighter
+    /// than white stays on the box's own layers, which show it so (LLP 1100).
+    private func plainGround(under sv: UIScrollView) -> CGColor? {
+        let painted = boxFill ?? layer
+        guard let fill = painted.backgroundColor, fill == cgColor("background_color"),
+              [false, true].allSatisfy({ cgColor("background_color", dark: $0)?.alpha == 1 }),
+              fill.components?.allSatisfy({ (0...1).contains($0) }) == true,
+              painted.cornerRadius == 0, boxFill?.mask == nil, layer.borderWidth == 0, !drawsPaint, flightLook == nil,
+              layer.sublayers?.prefix(while: { $0 !== sv.layer }).allSatisfy({ $0 === boxFill || $0 === shadowCaster }) == true,
+              style["press_background_color"] == nil, presenter?.boxAnimations.hasBackgroundColorAnimation(id) != true else { return nil }
+        return fill
     }
 
     /// Whether the scroller hides its edge effect on the physical `edge`

@@ -1038,6 +1038,7 @@ package final class Presenter {
             case .animations:
                 if flats.isFlat(id) { flats.promote(id) }
                 boxAnimations.animations(id, op.payload, layer: views[id]?.layer, clock: session?.clock)
+                views[id]?.syncScrollGround()
                 views[id]?.applyExtension() // looks at an extension again, which a background colour's animation holds off before iOS 26 (LLP 1123 D13)
             case .command:
                 let name = op.payload["name"] as? String ?? ""

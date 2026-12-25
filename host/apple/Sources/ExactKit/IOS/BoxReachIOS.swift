@@ -316,6 +316,7 @@ extension NodeView {
         applyBoxLayer()
         applyGradientLayer()
         if imageLayer != nil { applyImageLayer() }
+        syncScrollGround()
         if drawsPaint { setNeedsDisplay() }
     }
 

@@ -96,6 +96,7 @@ final class NodeLayer: CALayer {
         node.applyBoxLayer()
         node.applyImageLayer()
         node.applyGradientLayer()
+        node.syncScrollGround()
         // What allows an extension can change with no new outsets, as an image drawn into the box's own backing store
         // arrives (LLP 1123 D13)
         node.applyExtension()

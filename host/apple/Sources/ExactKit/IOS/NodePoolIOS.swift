@@ -778,6 +778,7 @@ extension NodeView {
         let delegate = sv.delegate
         sv.delegate = nil
         sv.resetForRecycle()
+        sv.backgroundColor = .clear
         presenter?.elementScrolls.forget(sv)
         sv.delegate = delegate
         content = .zero
