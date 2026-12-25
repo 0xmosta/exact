@@ -121,10 +121,12 @@ impl Painter {
     /// Whether `node` is a content owner whose computed background colour is
     /// painted by its block's D3 canvas rather than by the root box itself (LLP 1123 D3, "The
     /// canvas"). A bare sheet route keeps the sheet's ground, a material or CSS `backdrop-filter`
-    /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text.
+    /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text. An open
+    /// modal dialog has a block to fit in and is no content owner: its background is its box's.
     pub(super) fn suppresses_owner_background(&self, kernel: &Kernel, node: &NodeRef<'_>) -> bool {
         if kernel.owner_block(node.id).is_none()
             || self.stage.bare(node)
+            || self.alerts.iter().any(|open| open.key == node.key)
             || node.props.str(PropId::BackgroundMaterial).is_some()
         {
             return false;

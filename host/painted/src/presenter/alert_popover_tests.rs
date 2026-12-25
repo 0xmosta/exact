@@ -1240,6 +1240,38 @@ fn a_dialogs_backdrop_filter_blurs_beneath_its_colour() {
     assert!((40..215).contains(&grey), "blurred: {grey}");
 }
 
+/// A modal dialog's background is its box's, within its `border-radius` and
+/// under its `opacity`, as a popover's is.
+#[test]
+fn a_modal_dialogs_background_keeps_its_radius_and_opacity() {
+    let page = |rows: &str| {
+        let mut p = boot(&format!(
+            r##"component App
+  view
+    column width="100%" height="100%" background-color="#FFFFFF"
+      button "Open" testId="open" commandfor="box" command="show-modal" width=120 height=30
+      dialog id="box" testId="box" width=200 height=200 background-color="#FF0000" {rows}
+        ::backdrop
+          background-color="transparent"
+        text "Hi"
+"##
+        ));
+        tap(&mut p, "open");
+        // The box is at (140, 100) in the 480 × 400 window.
+        let frame = p.frame();
+        [(338, 298), (240, 200)].map(|(x, y)| {
+            let c = frame.pixel(x, y).unwrap();
+            (c.red(), c.green(), c.blue())
+        })
+    };
+    let (red, white) = ((255, 0, 0), (255, 255, 255));
+    assert_eq!(page(""), [red, red]);
+    assert_eq!(page("border-radius=40"), [white, red]);
+    let [corner, middle] = page("opacity=0.5");
+    assert_eq!(corner, middle);
+    assert!((126..=129).contains(&middle.1), "{middle:?}");
+}
+
 #[test]
 fn a_removed_popover_cannot_take_back_between_commit_and_layout() {
     let mut p = boot(
