@@ -1088,7 +1088,7 @@ special typing; it is not a source-language type annotation.
 ```ebnf
 test-file     = { launch | test | property } ;        (* a top-level launch line: every test's *)
 test          = "test" STRING [ "on" HOST { "," HOST } ] block( { launch } { step } ) ;
-HOST          = "web" | "macos" | "ios" | "tvos" | "linux" | "windows" | "android" ;
+HOST          = "web" | "macos" | "ios" | "iphone" | "duo" | "tvos" | "linux" | "windows" | "android" ;
 launch        = "size" NUMBER "x" NUMBER NL          (* written 1200x800 *)
               | "epoch" ( STRING | NUMBER | "now" ) NL (* "2026-09-21T12:00:00Z", Unix ms, or now *)
               | "time-zone" STRING NL                (* an IANA zone, "America/New_York" *)
@@ -1221,6 +1221,26 @@ json          = "{" [ STRING ":" json { "," STRING ":" json } ] "}"   (* strict 
 a test of something only one host has, such as the browser's history after a reload. A test
 skipped on a host has none of its steps read there, so a fetch fault only another host can
 resolve does not stop the run.
+
+Use `on ios` for all iOS devices. When the layout depends on the model, `on iphone`
+selects iPhones without a hinge and `on duo` selects the iPhone Duo in any pose.
+Both use the iOS host. The scope follows the device model even when `--sim` selects
+a Duo for the primary run. For example, an app with native tabs can check the bar
+on each device and keep a shared test of switching tabs `on ios`.
+
+```contract-test
+test "landscape bottom tabs" on iphone
+  rotate landscapeLeft
+  clock settle
+  expect layout "tabs" width >= layout "tabs" height
+  rotate portrait
+
+test "landscape side rail" on duo
+  rotate landscapeLeft
+  clock settle
+  expect layout "tabs" height >= layout "tabs" width
+  rotate portrait
+```
 
 `perf` runs its indented steps and counts the work they did (LLP 1146 D3), for the `expect
 perf` lines after it. `query channelList` is how often the resource's data source was asked;

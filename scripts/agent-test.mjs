@@ -9,6 +9,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { ROOT, contractTool } from './tools.mjs';
 import { packageClock, preferExtension, preferGroups } from './agent-prefer.mjs';
 import { open } from './agent.mjs';
+import { iosTestDevice, matchesIOSDevice } from './agent-ios.mjs';
 import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { nameExpectation } from './agent-ax.mjs';
@@ -664,9 +665,12 @@ export function compileTestFile({ file, appDir, onMissingCompiler }) {
 }
 
 /** Why `t` will not launch on `host` (skipped out of `on` scope, or refused by `sourceHoldRefusal`), else null. */
-export function testUnlaunched(t, host) {
+export function testUnlaunched(t, host, readDevice) {
   const scope = testScope(host);
-  if (t.hosts && !t.hosts.includes(scope)) return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
+  const inScope = !t.hosts || t.hosts.includes(scope) || (scope === 'ios' && matchesIOSDevice(t.hosts, readDevice));
+  if (!inScope) {
+    return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
+  }
   const refusal = sourceHoldRefusal(t, host);
   return refusal ? { name: t.name, index: t.index, failures: [`${t.name}: ${refusal}`], notes: [] } : null;
 }
@@ -693,7 +697,9 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
   // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
   // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
   const scope = testScope(host);
-  const unlaunched = (t) => testUnlaunched(t, host);
+  phone ??= launched.EXACT_PHONE;
+  const readDevice = iosTestDevice(host, selected, { device, phone, env: launched });
+  const unlaunched = (t) => testUnlaunched(t, host, readDevice);
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
   const outcome = () => {
     const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;

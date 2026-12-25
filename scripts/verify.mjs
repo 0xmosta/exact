@@ -617,7 +617,7 @@ export function selectVerifyFiles(appDir, specs, all = null) {
   return { files: selected, partial: { selected: selected.length, total: new Set([...totalFiles, ...selected]).size } };
 }
 
-async function tests(host, app, shots, running, selectedFiles = null, { baseline = null, touch } = {}) {
+export async function tests(host, app, shots, running, selectedFiles = null, { baseline = null, touch } = {}) {
   const { runTests } = await import('./agent-test.mjs');
   const persisted = persistedStates(app.dir), files = selectedFiles ?? authoredTests(app.dir);
   if (!files.length) return { none: true };
@@ -643,8 +643,11 @@ async function tests(host, app, shots, running, selectedFiles = null, { baseline
       });
       out.passed += r.passed; out.failed += r.failed;
       // A failure the test did not arrange is a finding (LLP 1146 D4): `runTests` says it in a note.
-      out.results.push(...r.results.map(({ name, index, failures, notes = [], end, store, shots }) => ({ name, index, file: label, failures, unarranged: notes.filter((n) => n.startsWith('unarranged: ')).map((n) => n.slice(12)), ...(shots ? { shots } : {}), ...(end ? { end } : {}), ...(store ? { store } : {}) })));
-    } catch (e) { errors.push(files.length > 1 ? `${label}: ${e.message}` : e.message); }
+      out.results.push(...r.results.map(({ name, index, failures, skipped, notes = [], end, store, shots }) => ({ name, index, file: label, failures, skipped, unarranged: notes.filter((n) => n.startsWith('unarranged: ')).map((n) => n.slice(12)), ...(shots ? { shots } : {}), ...(end ? { end } : {}), ...(store ? { store } : {}) })));
+    } catch (e) {
+      if (e.noTestDevice) { errors.push(e.message); break; }
+      errors.push(files.length > 1 ? `${label}: ${e.message}` : e.message);
+    }
   }
   return errors.length ? { ...out, error: errors.join('\n') } : out;
 }
@@ -688,12 +691,10 @@ export function tourNews(visited, toured) {
   return toured.map((l) => ({ ...l, lines: l.lines.filter((line) => !said.has(key(line))) }));
 }
 
-/** `verify ios` on an iPhone Duo (verify-duo.mjs): the first screen and the tests' ends, in each pose. `passed` names the
- * tests that passed on the other simulator, by file and place; one that fails here is the leg's `failed`. */
+/** Read the first screen and each test's final screen in every Duo pose. */
 async function onDuo(app, { pick, remember, phoneUdid, shots, running, freshServer, results, selectedFiles, touch }) {
   const chosen = resolveDuoChoice({ pick, app: app.id, dir: app.dir, phoneUdid, remember });
   if (!chosen.dev) return chosen;
-  const passed = new Set(results.filter((t) => !t.failures.length).map((t) => `${t.file} ${t.index}`));
   const [{ open }, { runTests }, { checkOp }] = await Promise.all([import('./agent.mjs'), import('./agent-test.mjs'), import('./agent-check.mjs')]);
   const check = async (s, screen, pose) => {
     if (systemAlert(await s.state())) throw new Error('a system alert is up');
@@ -712,10 +713,10 @@ async function onDuo(app, { pick, remember, phoneUdid, shots, running, freshServ
       const label = testLabel(app.dir, file);
       await runTests({ host: 'ios', file, app: app.selector, running, storage: `verify-duo${i}`, replayShots: resolve(shots, 'duo', String(i)), ...hostOpen('ios', app, touch),
         atEnd: (t, { name, failures }) => atScreen(t, name, failures.length ? null : undefined),
-        atResult: (t) => atResult(t.failures.length && passed.has(`${label} ${t.index}`) ? { name: t.name, file: label, index: t.index, failures: t.failures } : null) });
+        atResult: (t) => atResult(label, t) });
     }
   };
-  return duoLeg({ chosen, check, drive });
+  return duoLeg({ chosen, check, drive, phoneResults: results });
 }
 
 /** One launch at `size` (null: the device's own) on a fresh scratch store: the app's data landed and its
@@ -936,7 +937,8 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
   }
   if (tested?.results && !(tested.error && !tested.results.length)) {
     failedTests = tested.failed;
-    out.push(`tests: ${tested.passed} passed, ${tested.failed} failed`);
+    const skipped = tested.results.filter(t => t.skipped).length;
+    out.push(`tests: ${tested.passed} passed, ${tested.failed} failed${skipped ? `, ${skipped} skipped` : ''}`);
     for (const t of tested.results) for (const f of t.failures) out.push(`  FAIL "${t.name}": ${firstLine(f).replace(`${t.name}: `, '')}`);
     const unarranged = tested.results.flatMap((t) => (t.unarranged ?? []).map((u) => `  "${t.name}": ${u}`));
     if (unarranged.length) {
@@ -1348,7 +1350,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
   if (r.full.length) writeFileSync(findingsFile, r.full.join('\n') + '\n'); else rmSync(findingsFile, { force: true });
   if (!scoped) writeFileSync(resolve(verifyRoot, 'last.json'), JSON.stringify({ ...lastRuns(app), [host]: Date.now() - started }) + '\n');
   if (json) {
-    const testsOut = tested?.results ? { ...tested, results: results.map(({ name, file, failures, end }) => ({ name, file, failures, ...(end?.shot && existsSync(end.shot) ? { shot: end.shot } : {}), ...(end?.error ? { endError: end.error } : {}) })) } : tested;
+    const testsOut = tested?.results ? { ...tested, results: results.map(({ name, file, failures, skipped, end }) => ({ name, file, failures, skipped, ...(end?.shot && existsSync(end.shot) ? { shot: end.shot } : {}), ...(end?.error ? { endError: end.error } : {}) })) } : tested;
     const relaunchOut = relaunched && (({ runs, large, ...rest }) => rest)(relaunched);
     emitJSON({ host, ...(partial ? { partial: true, files: partial } : {}), ...(scoped ? { scoped: { ...(partial ? { files: partial } : {}), ...(scopedDuo ? { duo: 'none' } : {}) } } : {}), built: built && { ms: built.ms, said: built.said ?? [], warnings: built.warnings }, compiler, ...(serverSaid ? { server: serverSaid } : {}), refused: refusedList, tests: testsOut, checks, ax: axReads, ...(axRestoreError ? { axError: axRestoreError } : {}), reloads, large, fixed, launch: launchNote, relaunch: relaunchOut, ...(scrolled ? { scrolling: scrollingOut(scrolled) } : {}), ...(desktop ? { window: desktop } : {}), ...(duo ? { duo } : {}), screenshots: kept, problems: r.problems, axUnread: r.axUnread, exit: r.exit, ms: Date.now() - started });
   } else { say(r.lines.slice(0, -1)); ended(r.lines.at(-1)); }

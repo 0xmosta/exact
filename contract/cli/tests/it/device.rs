@@ -61,6 +61,30 @@ impl Drop for App {
     }
 }
 
+#[test]
+fn ios_device_scopes_check_substitutes_against_ios() {
+    let app = App::new("ios-scopes");
+    let path = app.0.join("app.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let file = contract_syntax::parse(
+        r#"test "bottom tabs" on iphone
+  prefer extension device.powerState={"lowPowerMode":"wrong"}
+test "side rail" on duo
+  prefer extension device.powerState={"lowPowerMode":"wrong"}
+"#,
+    )
+    .unwrap();
+    let mut tests = contract::tests_with_defaults(file.tests.clone(), &file.launch);
+    let errors =
+        contract::check_and_resolve_test_substitutes(&path, &file, &mut tests, Some(&plan))
+            .unwrap_err();
+    assert_eq!(errors.len(), 2);
+    for error in errors {
+        assert!(error.message.contains("lowPowerMode"));
+        assert!(error.message.ends_with("(on ios)"));
+    }
+}
+
 struct Data;
 impl exact_runner::DataSource for Data {
     fn query(

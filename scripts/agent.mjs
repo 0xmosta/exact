@@ -96,6 +96,7 @@ import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
 import { createWebTestCache } from './agent-web-test-cache.mjs';
 import { webPort } from './agent-launch.mjs';
+import { iosTestDevice } from './agent-ios.mjs';
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { open } from './agent-session.mjs';
@@ -249,7 +250,8 @@ export async function main(argv, injected = {}) {
         if (oldest) writeErrSync(heartbeat(oldest, now));
       }, every);
     beat.unref?.();
-    const { requestServer, serverEntry, withAppServer } = await import('./app-server.mjs'), dir = resolveApp(flags.app).dir;
+    const { requestServer, serverEntry, withAppServer } = await import('./app-server.mjs');
+    const app = resolveApp(flags.app), { dir } = app;
     const entry = serverEntry(dir)?.entry;
     // Check `on` scopes before starting the app's server (#3609): a run with nothing launching never starts it
     // or fails on a held port, and precompiled files are passed through so `runTests` compiles nothing twice.
@@ -257,12 +259,13 @@ export async function main(argv, injected = {}) {
     let needsServer = Boolean(entry && injected.runTests && !injected.compileTestFile);
     if (entry && (!injected.runTests || injected.compileTestFile)) {
       const compile = injected.compileTestFile ?? compileTestFile;
+      const readDevice = iosTestDevice(host, app, { device: flags.device || flags.phone, phone: flags.phone });
       for (const file of testFiles) {
         try {
           const authored = compile({ file, appDir: dir, onMissingCompiler: error => { throw error; } });
           precompiled.set(file, { authored });
           if (authored.tests.map((t, index) => ({ ...t, index }))
-            .some(t => (flags.only == null || t.name.includes(flags.only)) && !testUnlaunched(t, host))) {
+            .some(t => (flags.only == null || t.name.includes(flags.only)) && !testUnlaunched(t, host, readDevice))) {
             needsServer = true;
           }
         } catch (error) {
@@ -395,7 +398,7 @@ export async function main(argv, injected = {}) {
               if (!flags.json) await writeLine(`# ${relative(process.cwd(), file)}`);
               let out;
               try { out = await runFile(file, i, true); }
-              catch (error) { out = { error }; }
+              catch (error) { if (error.noTestDevice) throw error; out = { error }; }
               exit = (await emitFile(file, out)) || exit;
             }
             return exit;

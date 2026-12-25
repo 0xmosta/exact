@@ -255,13 +255,19 @@ impl Parser {
         self.next();
         loop {
             let host = match self.peek_kind() {
-                TokenKind::Ident(w) if TEST_HOSTS.contains(&w.as_str()) => w.clone(),
+                TokenKind::Ident(w)
+                    if TEST_HOSTS.contains(&w.as_str())
+                        || IOS_TEST_DEVICES.contains(&w.as_str()) =>
+                {
+                    w.clone()
+                }
                 other => {
                     return self.err(
                         "syntax-expected",
                         format!(
-                            "expected a host ({}), found {}",
+                            "expected a host ({}) or iOS device ({}), found {}",
                             TEST_HOSTS.join(", "),
+                            IOS_TEST_DEVICES.join(", "),
                             describe(other)
                         ),
                     )

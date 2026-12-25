@@ -1080,6 +1080,20 @@ fn midi_bytes_keep_leading_zeroes() {
 }
 
 #[test]
+fn ios_test_scopes_distinguish_phone_and_duo_layouts() {
+    let file = parse(
+        r#"test "bottom tabs" on iphone
+  expect layout "tabs" width >= layout "tabs" height
+test "side rail" on duo
+  expect layout "tabs" height >= layout "tabs" width
+"#,
+    )
+    .unwrap();
+    assert_eq!(file.tests[0].hosts, ["iphone"]);
+    assert_eq!(file.tests[1].hosts, ["duo"]);
+}
+
+#[test]
 fn test_preference_error_names_supported_facts_and_drive_only_forms() {
     let e = contract_syntax::parse("test \"size\"\n  prefer root-font-size 24\n").unwrap_err();
     assert_eq!(e.id, "syntax-expected-step");

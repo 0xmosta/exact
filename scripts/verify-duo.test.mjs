@@ -6,11 +6,32 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { matchSimulatorQuery } from '../host/apple/devices.mjs';
 import { report } from './verify.mjs';
+import { testUnlaunched } from './agent-test.mjs';
 import { chooseDuo, duoLeg, isDuoCandidate, readPoses, rememberDuo, resolveDuoChoice } from './verify-duo.mjs';
 
 const duo = (name, state = 'Shutdown', runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4') =>
   ({ udid: `U-${name}`, name, state, runtime, type: 'iPhone-Duo' });
 const phone = { udid: 'U-pro', name: 'iPhone 18 Pro', state: 'Booted', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', type: 'iPhone-18-Pro' };
+
+test('a landscape tab test can target the phone or the Duo without excluding shared cases', () => {
+  const cases = [['iphone'], ['ios'], ['duo'], undefined, ['web', 'iphone']];
+  const select = (device, host = 'ios') => cases.map((hosts, index) =>
+    testUnlaunched({ name: 'landscape tabs', hosts, index, steps: [] }, host, () => device));
+  const skipped = (index) => ({ name: 'landscape tabs', index, failures: [], notes: [], skipped: `on ${cases[index].join(', ')}` });
+  expect(select(duo('renamed'))).toEqual([skipped(0), null, null, null, skipped(4)]);
+  expect(select(phone)).toEqual([null, null, skipped(2), null, null]);
+  expect(select({ model: 'iPhone Duo' })).toEqual(select(duo('renamed')));
+  expect(select({ model: 'iPhone 17' })).toEqual(select(phone));
+  expect(select({ type: 'iPad-Pro' })).toEqual([skipped(0), null, skipped(2), null, skipped(4)]);
+  expect(select(null, 'web')).toEqual([skipped(0), skipped(1), skipped(2), null, null]);
+});
+
+test('the report counts skipped tests only when there are some', () => {
+  const tally = (...results) => report({ host: 'ios', built: null, tested: { passed: 1, failed: 0, results }, checks: [], shots: [], ms: 1 }).lines[0];
+  const ran = { name: 'tabs', failures: [] };
+  expect(tally(ran)).toBe('tests: 1 passed, 0 failed');
+  expect(tally(ran, { name: 'rail', failures: [], skipped: 'on duo' })).toBe('tests: 1 passed, 0 failed, 1 skipped');
+});
 
 test('the Duo: explicit pick, remembered .exact/duo, sole booted, or sole available; never guesses among several', () => {
   // Sole booted beats shut-down siblings.
@@ -97,8 +118,10 @@ test('duoLeg uses actual boot outcome for headless default, preserves .exact/sim
     let seenShow = null, shutdowns = 0, bootExactUdid = false;
     const chosen = { dev: duo('Duo', 'Booted'), reason: 'test' };
     chosen.dev.udid = 'U-Duo';
+    const shared = { file: 'layout.test.contract', name: 'tabs', index: 2, failures: ['missing list'] };
     const res = await duoLeg({
       chosen,
+      phoneResults: [shared, { ...shared, index: 1, failures: [], skipped: 'on duo' }],
       announce: false,
       boot: async (udid, opts) => {
         bootExactUdid = Boolean(opts.exactUdid);
@@ -111,13 +134,20 @@ test('duoLeg uses actual boot outcome for headless default, preserves .exact/sim
       }),
       hingeFactory: () => () => {},
       shutdown: () => { shutdowns++; },
-      drive: async () => { seenShow = process.env.EXACT_SHOW_SIMULATOR; },
+      drive: async ({ atResult }) => {
+        seenShow = process.env.EXACT_SHOW_SIMULATOR;
+        atResult('layout.test.contract', { name: 'tabs', index: 0, failures: [], skipped: 'on iphone' });
+        atResult('layout.test.contract', { name: 'tabs', index: 1, failures: ['missing rail'] });
+        atResult(shared.file, shared);
+      },
       check: async () => ({}),
     });
     expect(bootExactUdid).toBe(true);
     expect(seenShow).toBe('0');
     expect(shutdowns).toBe(1);
     expect(res.error).toBeUndefined();
+    expect(res.notes).toContain('layout.test.contract: skipped "tabs" (on iphone)');
+    expect(res.failed).toEqual([{ file: 'layout.test.contract', name: 'tabs', index: 1, failures: ['missing rail'] }]);
     expect(res.notes).toContain("Duo's keyboard setting was not put back: defaults write failed");
     expect(readFileSync(simChoice, 'utf8')).toBe('U-Duo\n');
     expect(process.env.EXACT_SHOW_SIMULATOR).toBeUndefined();

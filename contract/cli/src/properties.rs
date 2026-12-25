@@ -872,8 +872,13 @@ fn test_substitute(
             .map_or((name, None), |(w, o)| (w, Some(o)));
         if word == plan.str(row.declared) && owner == sub["owner"].as_str() {
             let mut failures = std::collections::BTreeMap::<String, Vec<&str>>::new();
-            for target in contract_syntax::parser::TEST_HOSTS {
-                if !hosts.is_empty() && !hosts.iter().any(|h| h == target) {
+            use contract_syntax::parser::{IOS_TEST_DEVICES, TEST_HOSTS};
+            for target in TEST_HOSTS {
+                if !hosts.is_empty()
+                    && !hosts.iter().any(|h| {
+                        h == target || target == "ios" && IOS_TEST_DEVICES.contains(&h.as_str())
+                    })
+                {
                     continue;
                 }
                 if let Err(why) = exact_runner::runner::check_source_substitute(

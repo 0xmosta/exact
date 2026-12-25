@@ -494,6 +494,10 @@ test('two iOS launches check once and look up each device once; reinstalls refre
     assert.equal(settings.B, '0');
     const lastUsed = resolve(dir, '.exact/simulator');
     assert.equal(readFileSync(lastUsed, 'utf8').trim(), 'B');
+    // A simulator named in the launch's own environment wins over the process's.
+    process.env.EXACT_SIM = 'A';
+    const named = await openIOS({ app: dir, env: { EXACT_SIM: 'B' } }); await named.close();
+    assert.equal(assets.at(-1), container('B'));
     process.env.EXACT_SIM = 'A'; reinstall = true;
     const old = container('A'), carrier = await openIOS({ app: dir }); await carrier.close();
     assert.ok(existsSync(old)); // Invalidation must work even while the old directory remains.

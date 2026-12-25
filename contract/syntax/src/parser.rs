@@ -50,6 +50,9 @@ pub use steps_launch::{inherited_launch, is_launch, same_launch, PLATFORMS, TEST
 use steps_launch::{iso_date, launch_word, prefer_key, LAUNCH};
 pub use value_match::{value_match_cases, value_match_site};
 
+/// Narrow an iOS test to a device without changing the host that validates its fixtures.
+pub const IOS_TEST_DEVICES: [&str; 2] = ["iphone", "duo"];
+
 /// Another authored location needed to understand a rejection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Related {

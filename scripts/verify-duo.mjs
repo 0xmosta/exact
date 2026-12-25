@@ -163,12 +163,14 @@ export function resolveDuoChoice({ pick, app, dir, phoneUdid, remember = false, 
 
 /** The leg returns `{ device, runs, failed, notes }` with `error` if it ended early. `drive`
  *  opens the first screen, then runs the tests: it calls `atScreen(s, name, skip)` on each screen (`skip`: why it is not read, if
- *  it is not), and `atResult` with each test that failed only here, or null. */
+ *  it is not), and `atResult(file, test)` for each result. */
 export async function duoLeg({
-  chosen, check, drive, announce = true,
+  chosen, check, drive, phoneResults = [], announce = true,
   boot = simulatorAsync, keyboardHelper = withSoftwareKeyboard, hingeFactory = hingeHelper, shutdown = defaultShutdown,
 }) {
   const { udid, name: device } = chosen.dev, out = { device, runs: [], failed: [], notes: [] };
+  // Count a shared failure once. A skip on the phone leaves the Duo responsible for the result.
+  const phoneFailures = new Set(phoneResults.filter(t => t.failures.length).map(t => `${t.file} ${t.index}`));
   const said = process.env.EXACT_SIM, prevNoRemember = process.env.EXACT_SIM_NO_REMEMBER, prevShow = process.env.EXACT_SHOW_SIMULATOR;
   if (announce) {
     const action = chosen.dev.state === 'Booted' ? 'already booted' : 'booting and shutting down after';
@@ -225,7 +227,10 @@ export async function duoLeg({
           out.notes.push(...notes.map((note) => `${name}: ${note}`));
           if (!atClosed) await start().catch(ended);
         },
-        atResult: (failed) => { if (failed) out.failed.push(failed); },
+        atResult: (file, { name, index, failures, skipped }) => {
+          if (skipped) out.notes.push(`${file}: skipped ${JSON.stringify(name)} (${skipped})`);
+          else if (failures.length && !phoneFailures.has(`${file} ${index}`)) out.failed.push({ name, file, index, failures });
+        },
       });
     } catch (e) { out.error ??= firstLine(e); }
     if (said === undefined) delete process.env.EXACT_SIM; else process.env.EXACT_SIM = said;

@@ -35,9 +35,9 @@ test "a duplicate stays a draft and the list survives reload"
 | `request POST "/items" {…} as grace expect 409` | Use the [app server](rest-backend.md#where-the-server-lives), empty per test. |
 | `size 390x844`, `at "/item/7#moves"`, `epoch`, `time-zone`, `locale`, `seed`, `before data` | Start a test or file. |
 
-[Grammar and limits](../contract-grammar.md#authored-tests).
+[Grammar (`on iphone`, `on duo`)](../contract-grammar.md#authored-tests).
 
-`expect name` refuses `== ""` at parse time and fails on a blank observed name.
+`expect name` rejects `== ""` at parse time and fails on blank names.
 `verify` reports exposed unnamed controls.
 `expect state` takes literals and state paths. Pin `epoch` and `time-zone`.
 Test refusals. Open a tab first.
