@@ -314,6 +314,8 @@ pub(crate) fn apply_initial_desktop_page<D: DataSource>(
 /// Put the page away when the desktop window is hidden under `keepRunning`,
 /// matching `host/windows/src/window/lifecycle.rs`.
 pub(crate) fn apply_hide_page<D: DataSource>(presenter: &mut Presenter<D>) -> Option<String> {
+    // The window is gone, so nothing else reports that it lost the focus.
+    presenter.set_window_active(false);
     let mut page = presenter.host().runner().page();
     page.set_window_persisted(true);
     let error = presenter.set_page(page);
@@ -645,12 +647,15 @@ component App
         assert!(!presenter.host().runner().page().hidden);
         assert_eq!(presenter.host().runner().page().background, Some(false));
         assert_eq!(presenter.host().runner().page().restores, 0);
+        presenter.follow_window_focus();
+        assert!(presenter.host().runner().page().has_focus);
 
         // Hide under keepRunning: page becomes hidden + persisted, still foreground-desktop.
         assert_eq!(apply_hide_page(&mut presenter), None);
         let hidden_page = presenter.host().runner().page();
         assert!(hidden_page.hidden);
         assert!(hidden_page.persisted);
+        assert!(!hidden_page.has_focus);
         assert_eq!(hidden_page.background, Some(false));
 
         // Timers continue firing while hidden.
@@ -664,6 +669,10 @@ component App
         assert!(!shown_page.hidden);
         assert!(!shown_page.persisted);
         assert_eq!(shown_page.restores, 1);
+        // The compositor reports the focus of the new window.
+        assert!(!shown_page.has_focus);
+        presenter.set_window_active(true);
+        assert!(presenter.host().runner().page().has_focus);
 
         // Second hide/show cycle increments restores again.
         assert_eq!(apply_hide_page(&mut presenter), None);
