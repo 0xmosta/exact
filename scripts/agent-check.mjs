@@ -135,14 +135,19 @@ function tapTarget(it) {
   return { rects, cx, cy, w, h };
 }
 
+// A control its scroller cuts is judged by what scrolling shows: its whole box (`passing`), or that much more of its reach (`scrollGain`).
+function undersized(it, tap, min) {
+  const [dx, dy] = it.scrollGain ?? [0, 0];
+  return Math.min(tap.w + dx, tap.h + dy) < min - 0.5 && !(it.passing && Math.min(it.w, it.h) >= min - 0.5);
+}
+
 // WCAG 2.5.8, https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html#spacing
 // The circle is centered on the target's bounding box. It must clear every other target
 // and the circle of each other undersized target. Two edges that just touch have clearance.
 function spacedTarget(target, targets, min) {
   for (const [item, other] of targets) {
     if (other === target || !other.rects.length) continue;
-    const [dx, dy] = item.scrollGain ?? [0, 0];
-    if (Math.min(other.w + dx, other.h + dy) < min - 0.5 && Math.hypot(target.cx - other.cx, target.cy - other.cy) < min) return false;
+    if (undersized(item, other, min) && Math.hypot(target.cx - other.cx, target.cy - other.cy) < min) return false;
     if (other.rects.some(([l, t, r, b]) => Math.hypot(Math.max(l - target.cx, 0, target.cx - r),
       Math.max(t - target.cy, 0, target.cy - b)) < min / 2)) return false;
   }
@@ -192,11 +197,9 @@ export function judge(obs, png, { host = 'web', nodes = new Map(), capture = obs
       ? 'fit the graphic (`width="100%"`), or clip it in its containing box (`overflow="hidden"`)'
       : 'let it wrap (`flex-wrap: wrap` with a `flex-basis` in rem, `min-width: 0`, `max-width: 100%`), or scroll it inside its own box');
     else if (it.spill) add('overflow', it, { past: r0(it.spill.dx), of: it.spill.by, unit }, 'a flex item\'s width stops at its content: let it shrink (`min-width: 0`, a smaller `padding`), or let the row wrap (`flex-wrap: wrap`) or scroll');
-    // Judge a target passing its scroller's edge by its full box when scrolling can reveal it.
     const tap = targets.get(it);
-    const [dx, dy] = it.scrollGain ?? [0, 0];
     if (tap && !it.inline && it.sized === 'author' && (it.reach?.length || !covers(it, obs.keyboard)) &&
-        Math.min(tap.w + dx, tap.h + dy) < obs.target - 0.5 && !(it.passing && Math.min(it.w, it.h) >= obs.target - 0.5) &&
+        undersized(it, tap, obs.target) &&
         (!DESKTOP.has(host) || !tap.rects.length || !spacedTarget(tap, targets, obs.target))) {
       const keyboardCuts = obs.keyboard != null && it.y < obs.keyboard && it.y + it.h > obs.keyboard && it.w >= obs.target && it.h >= obs.target;
       add('target', it, { min: obs.target, unit, tap: [r0(tap.w), r0(tap.h)] },

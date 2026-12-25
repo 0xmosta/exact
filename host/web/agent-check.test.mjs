@@ -565,6 +565,53 @@ test('check aligns offscreen control facts with iOS and includes hit-slop in scr
   } finally { await session.close(); }
 }, 120_000);
 
+test('a control its scroller cuts is judged by what scrolling shows, whatever its corners and wherever the scroller ends', async () => {
+  // Each scroller shows the top 12 px of a 56 px row. `barred` ends on a fraction of a pixel, above a bar: its rows' hit region
+  // and its port, measured in whole pixels, end apart. In `held`, scrolling shows no more of any control.
+  const list = (id, height, more = '') => `scroll height=${height} testId="${id}"
+        column
+          column height=56 flex-shrink=0
+          row height=56 flex-shrink=0 align-items="flex-start"
+            column press=go width=80 height=56 testId="${id}-square"
+            column press=go width=80 height=56 border-radius=10 testId="${id}-round"${more}
+          column height=56 flex-shrink=0`;
+  const session = await open({ host: 'web', url: await built('cut-rows', `component App
+  state taps = 0
+  action go
+    taps = taps + 1
+  view
+    column padding=24 gap=24
+      ${list('list', 68, `
+            column press=go width=56 height=56 testId="narrow"
+            box width=40 height=56 margin-left=-40 position="relative"
+            column press=go width=56 height=56 border-radius=10 testId="split"
+            box width=24 height=56 margin-left=-40 position="relative"`)}
+      column
+        ${list('barred', 68.6, `
+            column press=go width=80 height=36 -exact-hit-slop="4px 0px" testId="slop"`).replace(/\n/g, '\n  ')}
+        box height=20 position="relative" z-index=1 background-color="#ffffff"
+      scroll height=68 testId="held"
+        column position="relative" height=200
+          column press=go position="absolute" top=-44 left=0 width=60 height=56 border-radius=10 testId="before-start"
+          column position="absolute" top=0 left=80 width=60 height=12 overflow="hidden"
+            column press=go width=60 height=56 flex-shrink=0 border-radius=10 testId="clipped"
+          column height=100 flex-shrink=0
+          column press=go position="sticky" bottom=-44 margin-left=160 width=60 height=56 flex-shrink=0 border-radius=10 testId="sticky"
+`) });
+  try {
+    const obs = await session.op({ op: 'check' });
+    const names = new Map((await session.op({ op: 'tree' })).nodes.map(n => [n.id, n.props?.testId]));
+    const small = (target, host) => judge({ ...obs, target }, null, { host }).filter(f => f.kind === 'target')
+      .map(f => names.get(f.id)).sort();
+    // The covers scroll with the row, leaving one 16 px strip on `narrow` and two on `split`.
+    expect(small(24, 'web')).toEqual(['narrow']);
+    // The phone rule has no spacing exception.
+    expect(small(44, 'ios')).toEqual(['before-start', 'clipped', 'narrow', 'split', 'sticky']);
+    expect(obs.items.filter(it => it.passing).map(it => names.get(it.id)).sort())
+      .toEqual(['barred-round', 'barred-square', 'list-round', 'list-square', 'slop']);
+  } finally { await session.close(); }
+}, 120_000);
+
 test('an interrupted tap region must fit the minimum in one rectangle', () => {
   const item = { id: 1, x: 10, y: 10, w: 36, h: 44, control: 'press', sized: 'author' };
   const finding = reach => judge({ items: [{ ...item, reach }], viewport: { w: 200, h: 200 }, target: 44 },
@@ -582,6 +629,10 @@ test('an interrupted tap region must fit the minimum in one rectangle', () => {
   expect(judge(obs, null, { host: 'ios' }).find(f => f.kind === 'target').detail.tap).toEqual([16, 10]);
   const clippedPeer = { ...item, id: 2, x: 6, y: 68, w: 24, h: 24, reach: [[6, 68, 30, 70]], scrollGain: [0, 22] };
   expect(judge({ ...obs, items: [{ ...item, x: 13, y: 50, w: 10, h: 10 }, clippedPeer] }, null)
+    .filter(f => f.kind === 'target')).toEqual([]);
+  // So is a rounded peer, whose strips have no `scrollGain`.
+  const roundedPeer = { ...clippedPeer, reach: [[10, 68, 26, 69], [6, 69, 30, 70]], scrollGain: undefined, passing: true };
+  expect(judge({ ...obs, items: [{ ...item, x: 13, y: 50, w: 10, h: 10 }, roundedPeer] }, null)
     .filter(f => f.kind === 'target')).toEqual([]);
   const link = { ...item, id: 2, x: 27, w: 20, h: 16, inline: true };
   expect(judge({ ...obs, items: [partial, link] }, null).filter(f => f.kind === 'target').map(f => f.id)).toEqual([1]);

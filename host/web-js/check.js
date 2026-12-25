@@ -142,7 +142,7 @@ function* slopBoxes(e, b, cs, probeLayout) {
 // Partition a target at the edges where another box, a clip or a hit-slop pseudo-element can
 // change the hit. A strip belongs to the control elementFromPoint actually reaches. Joining
 // adjacent strips keeps the usual rectangular target one rectangle, however many labels it holds.
-function targetReach(el, bounds, edges, curved, owner, maxBottom = innerHeight) {
+function targetReach(el, bounds, edges, curved, owner, maxBottom, onMiss) {
   const left = Math.max(0, bounds.left), right = Math.min(innerWidth, bounds.right);
   const top = Math.max(0, bounds.top), bottom = Math.min(maxBottom, bounds.bottom);
   if (right <= left || bottom <= top) return [];
@@ -155,6 +155,12 @@ function targetReach(el, bounds, edges, curved, owner, maxBottom = innerHeight) 
     for (const b of shapes) for (let v = Math.ceil(Math.max(lo, b[low])); v < Math.min(hi, b[high]); v++) points.add(v);
     return [...points].sort((a, b) => a - b);
   };
+  const takes = (x, y) => {
+    const hit = document.elementFromPoint(x, y);
+    if (owner(hit) === el) return true;
+    if (onMiss && hit && !hit.contains(el)) onMiss(hit, x, y);
+    return false;
+  };
   const ys = cuts(top, bottom, 'top', 'bottom', nearby, fine), rects = [];
   let previous = new Map();
   for (let j = 1; j < ys.length; j++) {
@@ -163,7 +169,7 @@ function targetReach(el, bounds, edges, curved, owner, maxBottom = innerHeight) 
     const xs = cuts(left, right, 'left', 'right', nearby.filter(atY), fine.filter(atY));
     let start;
     for (let i = 1; i <= xs.length; i++) {
-      if (i < xs.length && owner(document.elementFromPoint((xs[i - 1] + xs[i]) / 2, y)) === el) {
+      if (i < xs.length && takes((xs[i - 1] + xs[i]) / 2, y)) {
         start ??= xs[i - 1];
       } else if (start != null) {
         const end = xs[i - 1], key = `${start}/${end}`;
@@ -731,13 +737,25 @@ export function observe(views, inactive = () => false) {
           }
         }
       }
-      if (!measured.has(el)) measured.set(el, targetReach(el, b, edges, curved, owner, visibleH));
-      // A scrollport can cut an otherwise reachable row. Only extend a single hit rectangle
-      // at the port edge, up to the drawn box and its hit slop. Overflowing children need a measured hit.
+      let whole = true;
+      if (!measured.has(el)) {
+        const v = it.vis ?? it;
+        // A covered control remains in the hit stack. A rounded corner or a clip leaves it out.
+        // Hit testing can round a sample into an adjacent box, so check the winner's bounds too.
+        const checkCover = (hit, x, y) => {
+          if (!whole || x < v.x || x >= v.x + v.w || y < v.y || y >= v.y + v.h) return;
+          const r = bounds.get(hit) ?? hit.getBoundingClientRect();
+          if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && document.elementsFromPoint(x, y).includes(el)) whole = false;
+        };
+        measured.set(el, targetReach(el, b, edges, curved, owner, visibleH, checkCover));
+      }
+      // A scrollport can cut an otherwise reachable row. `passing`: a port cuts its box and scrolling shows the box whole.
+      // `scrollGain` extends a single hit rectangle at the port edge, up to the drawn box and its hit slop.
+      // Overflowing children need a measured hit.
       const hits = measured.get(el);
-      if (hits.length !== 1) continue;
-      const seen = hits[0], box = el.getBoundingClientRect(), elCs = getComputedStyle(el);
-      let dx = 0, dy = 0, reveal = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+      if (!hits.length) continue;
+      const seen = hits.length === 1 ? hits[0] : null, box = el.getBoundingClientRect(), elCs = getComputedStyle(el);
+      let cut = false, sticks = false, dx = 0, dy = 0, reveal = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
       for (const [slop, pe] of slopBoxes(el, box, elCs, transformed.has(el))) {
         if (pe === 'none') continue;
         if (elCs.overflowX === 'visible') { reveal.left = Math.min(reveal.left, slop.left); reveal.right = Math.max(reveal.right, slop.right); }
@@ -745,18 +763,31 @@ export function observe(views, inactive = () => false) {
       }
       for (let e = el; e; e = e.parentElement) {
         const cs = getComputedStyle(e);
+        // A sticky box holds against the scrollers around it, not against its own.
+        const moves = !sticks; sticks ||= cs.position === 'sticky';
         const port = e === page ? { left: 0, top: 0, right: W, bottom: H, sx: 1, sy: 1 } : ports.get(e);
         if (!port) { if (cs.position === 'fixed') break; continue; }
         if (/^(hidden|clip)$/.test(cs.overflowX)) { reveal.left = Math.max(reveal.left, port.left); reveal.right = Math.min(reveal.right, port.right); }
         if (/^(hidden|clip)$/.test(cs.overflowY)) { reveal.top = Math.max(reveal.top, port.top); reveal.bottom = Math.min(reveal.bottom, port.bottom); }
-        const gain = (l, r, lo, hi, back, end) => Math.max(0,
-          Math.min(r - l, hi - lo, r + back - lo, hi - (l - end)) - Math.max(0, Math.min(r, hi) - Math.max(l, lo)));
-        if ((e === page || /^(auto|scroll)$/.test(cs.overflowX)) && (Math.abs(seen[0] - port.left) < 0.01 || Math.abs(seen[2] - port.right) < 0.01)) dx = Math.max(dx,
-          gain(reveal.left, reveal.right, port.left, port.right, port.sx * e.scrollLeft, port.sx * (e.scrollWidth - e.clientWidth - e.scrollLeft)));
-        if ((e === page || /^(auto|scroll)$/.test(cs.overflowY)) && (Math.abs(seen[1] - port.top) < 0.01 || Math.abs(seen[3] - port.bottom) < 0.01)) dy = Math.max(dy,
-          gain(reveal.top, reveal.bottom, port.top, port.bottom, port.sy * e.scrollTop, port.sy * (e.scrollHeight - e.clientHeight - e.scrollTop)));
+        const most = (l, r, lo, hi, back, end) => Math.min(r - l, hi - lo, r + back - lo, hi - (l - end));
+        const axis = (overflow, low, high, back, end) => {
+          const scrolls = e === page || /^(auto|scroll)$/.test(overflow), lo = port[low], hi = port[high];
+          // `clientHeight` and `scrollHeight` round to whole pixels, so an extent can be half a pixel off.
+          if (e !== el && (e === page || overflow !== 'visible') && (box[low] < lo - 0.5 || box[high] > hi + 0.5)) {
+            cut = true;
+            whole &&= scrolls && moves && most(box[low], box[high], lo, hi, back, end) > box[high] - box[low] - 0.51;
+          }
+          return scrolls ? Math.max(0, most(reveal[low], reveal[high], lo, hi, back, end) - Math.max(0, Math.min(reveal[high], hi) - Math.max(reveal[low], lo))) : 0;
+        };
+        // The browser snaps a clip to whole pixels too: together a hit can end a pixel from the port's edge.
+        const atEdge = (i, low, high) => seen && (Math.abs(seen[i] - port[low]) <= 1 || Math.abs(seen[i + 2] - port[high]) <= 1);
+        const moreX = axis(cs.overflowX, 'left', 'right', port.sx * e.scrollLeft, port.sx * (e.scrollWidth - e.clientWidth - e.scrollLeft));
+        const moreY = axis(cs.overflowY, 'top', 'bottom', port.sy * e.scrollTop, port.sy * (e.scrollHeight - e.clientHeight - e.scrollTop));
+        if (atEdge(0, 'left', 'right')) dx = Math.max(dx, moreX);
+        if (atEdge(1, 'top', 'bottom')) dy = Math.max(dy, moreY);
         if (cs.position === 'fixed') break;
       }
+      if (cut && whole) it.passing = true;
       if (dx || dy) it.scrollGain = [r2(dx), r2(dy)];
     }
     // A proven square settles size. Outside it, only the spacing circles of potentially
