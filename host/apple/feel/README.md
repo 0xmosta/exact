@@ -107,8 +107,8 @@ The gestures, all real HID touches through XCTest's synthesizer:
 3. flings up at 8,000 pt/s, 1.2 s apart, until the list is back at the top (blanks sampled); the last meets the
    top with momentum;
 4. a pull 240 pt past the top, held, released;
-5. a fling down at 3,000 pt/s, then a tap on the status bar (on its right: the left may hold the back-to-app
-   breadcrumb, which leaves the app);
+5. a fling down at 3,000 pt/s, then a tap on the visible status bar above the list. The tap stays near the right
+   edge of the pane to avoid the back-to-app breadcrumb on the left.
 6. a fling down at 4,000 pt/s and, 200 ms after the lift, a tap in the middle of the list;
 7. on a horizontal list in the list (a carousel: a shown scroll view whose content is at least 1.5 × its width + 100
    pt and no taller than it, whole in the list's viewport; the widest, met within eight slow drags down the list),
@@ -120,10 +120,12 @@ The gestures, all real HID touches through XCTest's synthesizer:
 
 The horizontal gestures and the scrub run only while the list still shows (a tap that opened a row skips them).
 
-`--short` is verify's script, about 15 s: the slow drag; flings down at 6,000 and 4,000 pt/s (blanks sampled in the
-second); the status-bar tap from where they left the list; the pull past the top; and on a list whose content is
-12,000 pt or more, one scrub, timed (on a shorter one, dragging the indicator moves the list less than twice as fast as the
-6,000 pt/s fling). It skips the 1,500 pt/s fling and the flings back up, so the edge bounce is measured only when a fling
+The `--short` script that `verify` runs takes about 15 s. It starts with the slow drag and flings down at 6,000 and
+4,000 pt/s, sampling blanks in the second fling. It taps the status bar if visible, pulls past the top if the list
+reaches it, and times one scrub on a list whose content is 12,000 pt or more. On a shorter list, dragging the
+indicator moves the list less than twice as fast as the 6,000 pt/s fling.
+
+The script skips the 1,500 pt/s fling and the flings back up, so the edge bounce is measured only when a fling
 reaches the list's end, and blanks are sampled in one fling (about 45 samples, not 130). It skips the tap while
 decelerating and the carousel: in bake-off rounds r24 to r26 (103 verify runs) the findings an app could fix came
 from the slow drag, the flings, the status-bar tap and the pull, and those two found only Exact's own. `verify ios`
@@ -157,8 +159,9 @@ Each line is a verdict (`ok`, `tell` — someone who knows iOS would notice — 
 | carousel: a mostly-horizontal drag | carousel travel ÷ finger travel along it, and how far the list moved | ≥ 0.8 and < 5 pt |
 | carousel: a mostly-vertical drag | list travel ÷ finger travel down it, and how far the carousel moved | ≥ 0.8 and < 5 pt |
 
-The scrub and carousel lines appear only when the probe played them. A scrub that crossed under 0.3 of the list
-(an indicator UIKit does not make interactive, or none shown) reads `took: false` in `feel.json` and is not judged.
+The report includes the status-bar tap, scrub and carousel only when the probe played them. A scrub that crossed
+under 0.3 of the list (an indicator UIKit does not make interactive, or none shown) reads `took: false` in
+`feel.json` and is not judged.
 
 Under the verdicts, `where the late frames' main-thread time went` gives each gesture with late frames: how many
 (how many on a timer's tick), how late in all, the three labels that took most of their intervals (each with the

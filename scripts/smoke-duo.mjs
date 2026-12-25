@@ -167,11 +167,8 @@ async function suite({ open: openSession, check: record }, reset) {
     const p = resolve(out, `${String(++shots).padStart(2, '0')}-${at.replace(/[^A-Za-z0-9-]+/g, '_')}.png`);
     try { await s.screenshot(p); console.log(`  screenshot ${p}`); } catch (e) { console.log(`  no screenshot at ${at}: ${said(e)}`); }
   };
-  /** A session as a person sees and touches the app: UIKit's bars (`--chrome platform`), and its taps real touches
-   * (`--touch platform`; its scrolls stay the agent's wheel, its typing the agent's `type`). Its state-changing
-   * operations take a failure's screenshot first (`shot`). The agent's default chrome lays the authored tablist out in
-   * its own place below the routes, as the web does, whereas the Duo shows UIKit's tab bar; the web leg opens with that
-   * chrome and the agent's taps. */
+  /** The Duo uses UIKit's bars and real taps and drags. The web leg uses the authored tablist below the
+   * routes and the agent's taps. Capture failures before the next operation changes the screen. */
   const open = async (options) => {
     const opts = { chrome: 'platform', touch: 'platform', ...options };
     const s = await openSession(opts);
@@ -796,7 +793,11 @@ async function suite({ open: openSession, check: record }, reset) {
         await s.tap('image-list', { wheel: [0, 800] }); await settle(s);
         await imageGutters(`${where}-images-scrolled`);
         await s.type('root', '/reflow'); await settle(s);
-        await gutter(s, (await facts(s, where)).l, 'document', 'reflow-scroll', where, true);
+        const before = (await facts(s, where)).l;
+        await gutter(s, before, 'document', 'reflow-scroll', where, true);
+        await s.tap('reflow-scroll', { drag: { from: [120, 240], dx: 0, dy: -120, over: 300, hold: 150 } });
+        await settle(s);
+        check(box(await s.layout(), 'reflow-scroll')?.sy > box(before, 'reflow-scroll')?.sy, `${where}: a finger drag scrolls the document`);
         // Open the route after choosing its pose to measure gutters independently of panel-switch navigation
         await s.type('root', '/keyboard'); await settle(s);
         await s.tap('keyboard-open-editor'); await settle(s);

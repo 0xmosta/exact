@@ -499,7 +499,7 @@ const VERDICTS = [
   ['status-bar scroll to top (s)', (r) => r.scrollToTop?.reached ? round((r.scrollToTop.startS ?? 0) + (r.scrollToTop.durationS ?? 0), 2) : 'no', (r) => r.scrollToTop?.verdict.reached, '0.93–0.94',
     (r, e) => r.scrollToTop.reached
       ? `a tap on the status bar takes the list to its top slower than UIKit: ${OWN(e)}`
-      : `a tap on the status bar did not take the list to its top: iOS scrolls one scroller a screen, the route's content (navigationScroll names it), so name this list there when the screen has more than one; where it is named, it is ${OWN(e)}`],
+      : `a tap on the status bar did not take the list to its top: iOS scrolls one scroller a screen, the route's content (navigationScroll names it), so name this list there when the screen has more than one; where it is named, it is ${OWN(e)}`, (r) => !!r.scrollToTop],
   ['tap while decelerating: travel (pt)', (r) => r.tapToStop?.pastEnd ? 'past the end' : r.tapToStop?.activated ? 'activated' : r.tapToStop?.travelPt, (r) => r.tapToStop?.verdict.stop, '0',
     (r, e) => r.tapToStop.activated
       ? `a tap that stopped the gliding list also opened what it landed on, where UIKit only stops the list: a row that acts on pointerdown or a touch's start does this (act on press=); without one it is ${OWN(e)}`

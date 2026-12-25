@@ -628,22 +628,19 @@ final class Link {
     }
 }
 
-/// The display a tap goes to on a device with more than one (the iPhone
-/// Duo's inner and outer displays): XCTest presses its main display unless
-/// an event names another, and the Duo's main display is the outer one.
-/// `display` in a tap is the size of the screen the app's window is on, as
-/// the host reports it with its aim (not its scene's, which Split View or a
-/// smaller window makes smaller); each display's size is read once, from a
-/// screenshot (XCUIScreen has no public bounds), and matched to it either
-/// way round.
+/// Match the screen that holds the window, in either orientation. A split
+/// view can make the scene smaller. XCTest lists both Duo displays but
+/// interrupts the test on a screenshot of the inactive one, so convert
+/// each display's pixel bounds to the points reported by the host.
 enum Displays {
     private static let screens = XCUIScreen.screens
-    private static let displays: [(id: Int, sides: (CGFloat, CGFloat))] = {
-        screens.compactMap { screen in
-            guard (screen as NSObject).responds(to: NSSelectorFromString("displayID")) else { return nil }
-            return ((screen as NSObject).value(forKey: "displayID") as? Int).map { ($0, sides(screen.screenshot().image.size)) }
-        }
-    }()
+    private static let displays: [(id: Int, sides: (CGFloat, CGFloat))] = screens.compactMap { screen in
+        guard ["displayID", "bounds", "scale"].allSatisfy({ screen.responds(to: NSSelectorFromString($0)) }),
+              let id = screen.value(forKey: "displayID") as? Int,
+              let bounds = screen.value(forKey: "bounds") as? CGRect,
+              let scale = screen.value(forKey: "scale") as? CGFloat, scale > 0 else { return nil }
+        return (id, sides(CGSize(width: bounds.width / scale, height: bounds.height / scale)))
+    }
 
     static func showing(_ screen: CGSize) -> Int? {
         let want = sides(screen)

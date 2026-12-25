@@ -101,17 +101,26 @@ export async function play({ touches, tracePath, steps = '', at = null, script =
     gestures.push({ name: 'blank-check', kind: 'check', start, end: Date.now() });
     await sleep(300);
   };
-  // The display a gesture names: the runner's when it says (`screen`), else the app's screen.
-  const screen = await touches.ask({ op: 'screen' });
-  const display = screen.displays?.[0] ?? [Math.min(...hello.screen), Math.max(...hello.screen)];
+  // A label can appear after a rotation or fold. Read the window at injection time.
+  // Once a list is selected, its window can differ from the key window.
+  let list;
+  const aim = (scan = trace().scans.at(-1)) => {
+    const view = list && scan?.views.find((v) => v.id === list.id);
+    if (list && !view) throw new Error('Cannot aim the gesture because the list left the screen.');
+    const target = view?.window ?? scan;
+    if (!target?.screen || !target.fixed) throw new Error('Cannot aim the gesture until the key window has a screen.');
+    const [a, b, c, d, tx, ty] = target.fixed;
+    return { display: target.screen, statusBar: target.statusBar, frame: view?.frame, fixed: (x, y) => [a * x + c * y + tx, b * x + d * y + ty] };
+  };
   const gestures = [];
   const fail = (what, r) => { if (r.error) throw new Error(`${what}: ${r.error}`); return r; };
-  const tap = async (name, [x, y]) => {
-    const r = fail(name, await touches.ask({ op: 'tap', point: [x, y], screen: [x, y], display }));
+  const tap = async (name, [x, y], { display, fixed } = aim()) => {
+    const r = fail(name, await touches.ask({ op: 'tap', point: [x, y], screen: fixed(x, y), display }));
     gestures.push({ name, kind: 'tap', at: [x, y], start: r.injected.start, end: r.injected.end });
   };
   const drag = async (name, [x1, y1], [x2, y2], velocity, { press = 0.05, hold = 0 } = {}) => {
-    const r = fail(name, await touches.ask({ op: 'drag', point: [x1, y1], to: [x2, y2], press, hold, velocity, screen: [x1, y1], screenTo: [x2, y2], display }, 30000));
+    const { display, fixed } = aim();
+    const r = fail(name, await touches.ask({ op: 'drag', point: [x1, y1], to: [x2, y2], press, hold, velocity, screen: fixed(x1, y1), screenTo: fixed(x2, y2), display }, 30000));
     gestures.push({ name, kind: 'drag', from: [x1, y1], to: [x2, y2], velocity, press, hold, start: r.injected.start, end: r.injected.end });
   };
   try {
@@ -146,14 +155,17 @@ export async function play({ touches, tracePath, steps = '', at = null, script =
       else throw new Error(`unknown step "${step}"`);
     }
     // Measured steps are the probe's whole work: no list is scrolled after them
-    if (gestures.some((g) => g.kind === 'measure')) return { display, steps: gestures.length, gestures, list: null, measured: true };
+    if (gestures.some((g) => g.kind === 'measure')) return { display: trace().scans.at(-1)?.screen, steps: gestures.length, gestures, list: null, measured: true };
     if (stepList.length) await rest(3000);
     await sleep(600); // the next scan
     const stepCount = gestures.length;
-    const list = pickList(trace().scans.at(-1));
-    if (!list) return { display, steps: stepCount, gestures, list: null, scan: trace().scans.at(-1) ?? null };
+    const scan = trace().scans.at(-1);
+    list = pickList(scan);
+    if (!list) return { display: scan?.screen, steps: stepCount, gestures, list: null, scan: scan ?? null };
+    const { display } = aim(scan);
+    const height = display[1];
     const [fx, fy, fw, fh] = list.frame, [it, , ib] = list.inset;
-    const top = Math.max(fy + it, 0), bottom = Math.min(fy + fh - ib, hello.screen[1]);
+    const top = Math.max(fy + it, 0), bottom = Math.min(fy + fh - ib, height);
     const x = Math.round(at?.[0] ?? fx + fw / 2);
     const span = bottom - top;
     const lo = Math.round(bottom - Math.min(100, span * 0.15)), hi = Math.round(top + Math.min(100, span * 0.15));
@@ -165,10 +177,15 @@ export async function play({ touches, tracePath, steps = '', at = null, script =
     const onward = (name, v, opts) => atEnd ? drag(name, [x, hi], [x, hi + flingLen], v, opts) : drag(name, [x, lo], [x, lo - flingLen], v, opts);
     if (atEnd) say('the list opens at its end: the first gestures go up it');
     say(`list #${list.id} ${list.cls} at x ${x}, y ${hi}…${lo}`);
-    const statusBar = async () => {
-      // The right of the bar: its left may hold the back-to-app breadcrumb ("◀ Settings"), which leaves the app.
-      const safeTop = trace().scans.at(-1)?.safeTop || 47;
-      await tap('status-bar', [Math.round(hello.screen[0] * 0.8), Math.round(safeTop / 2)]);
+    const statusBar = async (name = 'status-bar') => {
+      const target = aim();
+      if (!target.statusBar) return say('no visible status bar: skipping the tap');
+      // On a split screen the tap goes to the pane under it. Stay near the
+      // right of the list to avoid the back-to-app breadcrumb on the left.
+      const [x, y, w, h] = target.statusBar, [start, , width] = target.frame;
+      const left = Math.max(x, start), right = Math.min(x + w, start + width);
+      if (right <= left) return say('no status bar above the list: skipping the tap');
+      await tap(name, [Math.round(left + (right - left) * 0.8), Math.round(y + h / 2)], target);
       await rest(4000);
     };
     const pull = async () => {
@@ -198,10 +215,7 @@ export async function play({ touches, tracePath, steps = '', at = null, script =
      * first, 0.3 s held at each end. */
     const scrub = async (name) => {
       const f0 = lastFrame();
-      if (f0 && f0.oy > -f0.it + 300) {
-        await tap(`${name}-top`, [Math.round(hello.screen[0] * 0.8), Math.round((trace().scans.at(-1)?.safeTop || 47) / 2)]);
-        await rest(4000);
-      }
+      if (f0 && f0.oy > -f0.it + 300) await statusBar(`${name}-top`);
       const at0 = lastFrame(), nearTop = !at0 || at0.oy < -at0.it + 300;
       await drag(`${name}-reveal`, nearTop ? [x, lo] : [x, hi], nearTop ? [x, lo - 150] : [x, hi + 150], 1500);
       await sleep(400); // the synthesizer injects nothing while the app is still busy with the last gesture
@@ -210,8 +224,9 @@ export async function play({ touches, tracePath, steps = '', at = null, script =
       const ix = Math.round(f.ind[0] + f.ind[2] / 2), iy = Math.round(f.ind[1] + f.ind[3] / 2);
       const trackTop = Math.round(top + 12), trackBottom = Math.round(bottom - 12);
       const [far, near] = iy - trackTop > trackBottom - iy ? [trackTop, trackBottom] : [trackBottom, trackTop];
-      const r = fail(name, await touches.ask({ op: 'drag', point: [ix, iy], to: [ix, near], press: 0.5, hold: 0, velocity: 1000, screen: [ix, iy], screenTo: [ix, near], display,
-        path: [{ to: [ix, far], over: 1, hold: 0.3 }, { to: [ix, near], over: 1, hold: 0.3 }] }, 30000));
+      const { display, fixed } = aim();
+      const r = fail(name, await touches.ask({ op: 'drag', point: [ix, iy], to: [ix, near], press: 0.5, hold: 0, velocity: 1000, screen: fixed(ix, iy), screenTo: fixed(ix, near), display,
+        path: [{ to: fixed(ix, far), over: 1, hold: 0.3 }, { to: fixed(ix, near), over: 1, hold: 0.3 }] }, 30000));
       gestures.push({ name, kind: 'scrub', from: [ix, iy], to: [ix, far], back: [ix, near], start: r.injected.start, end: r.injected.end });
       await rest(4000);
     };
