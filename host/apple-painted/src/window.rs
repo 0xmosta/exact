@@ -574,6 +574,9 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for App<D> {
             }
             self.display = Some(display);
             self.layer = Some(layer);
+            if !self.config.agent {
+                p.follow_window_focus();
+            }
             self.presenter = Some(p);
             self.window = Some(window.clone());
             // A pending tick can run at the next run-loop entry, before AppKit's

@@ -175,6 +175,22 @@ impl<D: DataSource> Presenter<D> {
         error
     }
 
+    /// From here on, `exactPage().hasFocus` is whether the window is active
+    /// ([`Self::set_window_active`]). A drive's window leaves the fact to `prefer`.
+    pub fn follow_window_focus(&mut self) {
+        self.page_follows_focus = true;
+    }
+
+    pub(super) fn tell_window_focus(&mut self, has_focus: bool) {
+        let page = self.host.runner().page();
+        if !self.page_follows_focus || page.has_focus == has_focus {
+            return;
+        }
+        if let Some(error) = self.set_page(exact_runner::Page { has_focus, ..page }) {
+            eprintln!("exact: page: {error}");
+        }
+    }
+
     /// Apply the reader's visibility and execution together. A seekable drive
     /// owns the frozen fact even while a frame capture borrows its clock.
     #[cfg(any(target_os = "android", test))]

@@ -48,6 +48,40 @@ fn attached() -> Presenter<()> {
 }
 
 #[test]
+fn the_page_has_focus_while_its_window_is_active() {
+    let source = r#"shape Page
+  hasFocus: bool
+
+component App
+  resource page = exactPage() as shape Page
+  view
+    text `${page.hasFocus}` testId="focus"
+"#;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (400., 400.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert_eq!(error, None);
+    // A drive's window: `prefer has-focus` alone sets the fact.
+    p.set_window_active(false);
+    assert!(p.host.runner().page().has_focus);
+    p.set_window_active(true);
+
+    p.follow_window_focus();
+    for active in [false, true, false] {
+        p.set_window_active(active);
+        assert_eq!(p.host.runner().page().has_focus, active);
+        let label = p.host.kernel().node(named(&p, "focus")).unwrap();
+        assert_eq!(*label.text_runs()[0].text, *active.to_string());
+    }
+}
+
+#[test]
 fn desktop_activation_restores_selection_and_drops_held_modifiers() {
     let source = r#"component App
   view

@@ -446,6 +446,7 @@ impl<D: DataSource + Default> App<'_, D> {
             presenter.set_lifter(drops.lifter());
         }
         if !self.config.agent {
+            presenter.follow_window_focus();
             let launch = self.launch.clone();
             presenter.set_url_opener_later(move |url, answer| {
                 open_url::open(url, launch.token().as_deref(), answer);

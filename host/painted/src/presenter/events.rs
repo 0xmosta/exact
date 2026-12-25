@@ -25,6 +25,7 @@ impl<D: DataSource> Presenter<D> {
         if self.requests.packages.window_inactive.replace(!active) == !active {
             return;
         }
+        self.tell_window_focus(active);
         if !active {
             self.dirty |= self.host.cancel_presses();
             let hidden = self.host.runner().page().hidden;

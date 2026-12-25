@@ -1078,6 +1078,9 @@ impl<D: DataSource + Default + 'static> App<D> {
                 if self.dialogs.available() {
                     p.serve_file_dialogs();
                 }
+                if !self.config.agent {
+                    p.follow_window_focus();
+                }
                 p.set_window_active(self.focused);
                 frames::record(
                     &mut p,
