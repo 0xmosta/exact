@@ -2,6 +2,7 @@ use super::*;
 
 mod composition;
 mod delivery;
+mod fetch_id;
 mod image;
 mod read_range;
 mod storage_changed;

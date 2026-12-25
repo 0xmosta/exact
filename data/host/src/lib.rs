@@ -214,7 +214,11 @@ impl<D: DataSource> Storage<D> {
                         grants,
                         tool,
                     })?;
+                    // The child knows the request by the id it gave it, in `forgotten` and in
+                    // `parse_fetch_for`. The web's storage request keeps it too.
+                    let fetch = request.fetch;
                     *request = exact_runner::Request::continuation::<StorageWork>(token);
+                    request.fetch = fetch;
                     return Ok(answer);
                 }
             }
