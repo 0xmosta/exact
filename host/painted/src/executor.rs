@@ -290,7 +290,9 @@ impl Executor {
         self.core.run_owned(request, work)
     }
     fn ack_wake(&self) {
-        if self.wake_pending.load(Ordering::Acquire) {
+        // `signal` writes before it stores `wake_pending`, so a turn between the two finds it
+        // unset. A Windows stream left unread wakes nobody again, and its read is one swap.
+        if cfg!(windows) || self.wake_pending.load(Ordering::Acquire) {
             self.wake_pending.swap(false, Ordering::AcqRel);
             let mut bytes = [0; 256];
             while let Ok(n) = (&self.wake).read(&mut bytes) {
@@ -559,6 +561,19 @@ fn adopt_into(core: &Core) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_turn_between_a_wake_and_its_record_rearms_the_stream() {
+        let executor = Executor::local("");
+        for _ in 0..2 {
+            executor.notify();
+            // The worker has written, which starts the window's turn, and has not stored yet.
+            executor.wake_pending.store(false, Ordering::Release);
+            executor.begin_pump();
+            assert!(!executor.take_wake(), "the next wake would not be heard");
+        }
+    }
 
     #[test]
     fn default_user_agent_sanitizes_display_name_and_version() {
