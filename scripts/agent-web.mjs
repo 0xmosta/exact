@@ -458,12 +458,12 @@ async function openWebUnlocked({
         // set-variants-0771).
         await quitBrowser(child, cdp, exited);
         await waitAtMost(exited, 2000);
+        if (child.exitCode === null && child.signalCode === null)
+          throw new Error(`Chrome ${child.pid} did not exit; owned profile retained at ${profile}`);
       }
     } finally {
       server.close();
     }
-    if (child.exitCode === null && child.signalCode === null)
-      throw new Error(`Chrome ${child.pid} did not exit; owned profile retained at ${profile}`);
     onExitConfirmed?.();
     if (!kept) await removeBrowserProfile(profile);
     preparedPlan?.close();

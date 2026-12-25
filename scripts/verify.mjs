@@ -642,6 +642,7 @@ export async function tests(host, app, shots, running, selectedFiles = null, { b
         ...(i ? { storage: `test${i}` } : {}), ...hostOpen(host, app, touch),
       });
       out.passed += r.passed; out.failed += r.failed;
+      if (r.unclean) (out.unclean ??= []).push(...r.unclean);
       // A failure the test did not arrange is a finding (LLP 1146 D4): `runTests` says it in a note.
       out.results.push(...r.results.map(({ name, index, failures, skipped, notes = [], end, store, shots }) => ({ name, index, file: label, failures, skipped, unarranged: notes.filter((n) => n.startsWith('unarranged: ')).map((n) => n.slice(12)), ...(shots ? { shots } : {}), ...(end ? { end } : {}), ...(store ? { store } : {}) })));
     } catch (e) {
@@ -939,6 +940,7 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
     failedTests = tested.failed;
     const skipped = tested.results.filter(t => t.skipped).length;
     out.push(`tests: ${tested.passed} passed, ${tested.failed} failed${skipped ? `, ${skipped} skipped` : ''}`);
+    for (const line of tested.unclean ?? []) out.push(`  after the test: ${firstLine(line)}`);
     for (const t of tested.results) for (const f of t.failures) out.push(`  FAIL "${t.name}": ${firstLine(f).replace(`${t.name}: `, '')}`);
     const unarranged = tested.results.flatMap((t) => (t.unarranged ?? []).map((u) => `  "${t.name}": ${u}`));
     if (unarranged.length) {

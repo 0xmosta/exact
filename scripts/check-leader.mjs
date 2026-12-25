@@ -17,7 +17,8 @@ const group = () => { if (child?.pid) killGroup(child.pid); };
 for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(signal, () => { group(); process.exit(code); });
 // (Its supervisor gone before it ran: nothing is started.)
 if (orphaned(parent)) process.exit(1);
-child = spawn(process.execPath, [builder, ...args], { stdio: 'inherit', detached: true });
+// (On Windows a detached builder has no console, and each program it starts opens a window; a hidden one is shared.)
+child = spawn(process.execPath, [builder, ...args], { stdio: 'inherit', detached: process.platform !== 'win32', windowsHide: true });
 if (child.pid) try { writeSync(3, `${child.pid}\n`); } catch {}
 const watch = setInterval(() => { if (orphaned(parent)) { group(); process.exit(1); } }, 250);
 child.on('error', () => process.exit(1));

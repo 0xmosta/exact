@@ -1395,6 +1395,7 @@ if ((host === 'web' || apple || host === 'linux') && !argv.includes('--app-only'
 for (const file of authoredTests(app.dir)) {
   const t = await runTests({ host, file }).catch((e) => ({ passed: 0, failed: 1, results: [{ name: basename(file), failures: [e.message] }] }));
   for (const r of t.results) for (const f of r.failures) check(false, `test "${r.name}": ${f}`);
+  for (const line of t.unclean ?? []) check(false, `after the test ${line}`);
   console.log(`${host} tests: ${t.passed} passed, ${t.failed} failed${t.skipped ? `, ${t.skipped} skipped` : ''} (${app.name}/${basename(file)})`);
 }
 

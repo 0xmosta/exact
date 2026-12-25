@@ -698,6 +698,10 @@ fn write_declarations(
 }
 
 fn main() -> ExitCode {
+    contract::stack::with_compiler_stack(run)
+}
+
+fn run() -> ExitCode {
     contract::output::blocking_output();
     if let Err(e) = contract::root::find_for_executable() {
         eprintln!("exact-web-js: {e}");

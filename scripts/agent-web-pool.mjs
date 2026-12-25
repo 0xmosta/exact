@@ -73,13 +73,13 @@ export function createWebTestPool({ app, webDist, plan, env, port: fixed = null,
         else {
           await quitBrowser(s.child, s.cdp, s.exited);
           await waitAtMost(s.exited, 2000);
+          if (s.child.exitCode === null && s.child.signalCode === null) {
+            throw new Error(`Chrome ${s.child.pid} did not exit; owned profile retained at ${s.profile}`);
+          }
         }
       }
     } finally {
       try { s.server?.close(); } catch {}
-    }
-    if (s.child && s.child.exitCode === null && s.child.signalCode === null) {
-      throw new Error(`Chrome ${s.child.pid} did not exit; owned profile retained at ${s.profile}`);
     }
     if (s.profile) await removeBrowserProfile(s.profile);
     s.preparedPlan?.close();

@@ -903,7 +903,7 @@ test('a signal exit during startup reports death without waiting for the readine
     writeFileSync(resolve(dir, 'server.ts'), 'process.kill(process.pid, "SIGTERM");');
     const started = Date.now();
     await assert.rejects(startServer(dir, appServer(dir), 'test'), /exited.*SIGTERM.*before it answered/);
-    assert.ok(Date.now() - started < 5000, 'the death ends readiness before its 10 s deadline');
+    assert.ok(Date.now() - started < 5000, 'the death ends the wait for an answer');
   `);
 });
 

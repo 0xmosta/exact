@@ -394,7 +394,7 @@ test.skipIf(process.platform !== 'win32')('owned Chrome refusal preserves live p
       expect(pid).toBe(child.pid); calls++;
       return spawn(process.execPath,['-e','process.stdout.write("x".repeat(5000));process.stderr.write("permission denied");process.exit(5)'],
         {windowsHide:true,stdio:['ignore','pipe','pipe']});
-    }),error=>{
+    },2000),error=>{
       expect(error.message).toContain(`Chrome ${child.pid} did not exit; owned profile retained at ${profile}`);
       const detail=JSON.parse(error.message.split('; shutdown ')[1]);
       expect(detail.cdp.error).toBe('fixture close rejected');
@@ -473,7 +473,7 @@ for (const mode of ['delayed-exit','slow-helper','unconfirmed-helper']) {
             stdout:helper.stdout,stderr:helper.stderr,kill:()=>false});
         }
         return helper;
-      });
+      },2000);
       if(mode==='unconfirmed-helper') {
         await assert.rejects(closing,error=>{
           expect(error.message).toContain(`Chrome termination helper ${helper.pid} did not exit`);
@@ -512,6 +512,12 @@ for (const mode of ['delayed-exit','slow-helper','unconfirmed-helper']) {
     }
   },30000);
 }
+
+test('a browser that the system no longer runs has exited, also before its exit is reported', async () => {
+  const ended=spawnSync(process.execPath,['-e','console.log(process.pid)'],{encoding:'utf8'});
+  const child={pid:Number(ended.stdout),exitCode:null,signalCode:null};
+  await closeWindowsBrowser(child,{send:async()=>{}},new Promise(()=>{}),'retained',()=>{throw new Error('nothing is left to end');},60000);
+});
 
 test.skipIf(process.platform !== 'win32')('owned browser profile cleanup retries a real sharing lock and refuses a persistent one', async () => {
   const root=mkdtempSync(resolve(tmpdir(),'exact-browser-cleanup-'));
@@ -851,6 +857,43 @@ test('public web inventory and owned reads agree on native Windows paths', async
     for (const path of ['/stages/../../secret','/stages/%2e%2e/%2e%2e/secret','/stages\\inspection.wasm']) expect(staticFile(root,path)).toBeNull();
   } finally { closeFilesystemReader(); rmSync(root,{recursive:true,force:true}); }
 });
+
+test('a launcher takes the pinned Bun installed beside the one that started it', () => {
+  const home=mkdtempSync(resolve(tmpdir(),'exact pinned bun ')), {BUN:_, ...env}=process.env;
+  const installed=resolve(home,`.bun-${process.versions.bun}/bin`,process.platform==='win32'?'bun.exe':'bun');
+  try {
+    mkdirSync(dirname(installed),{recursive:true}); cpSync(process.execPath,installed);
+    writeFileSync(resolve(home,'launch.mjs'),`import {ensureBun} from ${JSON.stringify(resolve(import.meta.dir,'bun.mjs'))};\nensureBun(process.versions.bun);\nconsole.log(process.execPath);\n`);
+    const launched=spawnSync(process.execPath,[resolve(home,'launch.mjs')],{encoding:'utf8',env:{...env,HOME:home,USERPROFILE:home}});
+    expect(launched.status,launched.stderr).toBe(0);
+    expect(realpathSync(launched.stdout.trim())).toBe(realpathSync(installed));
+  } finally { rmSync(home,{recursive:true,force:true}); }
+});
+
+test.skipIf(process.platform !== 'win32')('an app server and the type check share a hidden console with the programs they start', async () => {
+  const dir=mkdtempSync(resolve(tmpdir(),'exact-console-')), found=resolve(dir,'console.json'), program=resolve(dir,'program.mjs');
+  writeFileSync(program,`import {dlopen} from 'bun:ffi';
+import {spawnSync} from 'node:child_process';
+import {renameSync,writeFileSync} from 'node:fs';
+const {GetConsoleProcessList,GetStartupInfoW}=dlopen('kernel32.dll',{GetConsoleProcessList:{args:['ptr','u32'],returns:'u32'},GetStartupInfoW:{args:['ptr'],returns:'void'}}).symbols;
+if(process.argv.includes('child')) { process.stdout.write(String(GetConsoleProcessList(new Uint32Array(16),16))); process.exit(0); }
+const started=new DataView(new ArrayBuffer(104)); GetStartupInfoW(started);
+const child=spawnSync(process.execPath,[import.meta.path,'child'],{encoding:'utf8'});
+// STARTF_USESHOWWINDOW with SW_HIDE.
+writeFileSync('console.part',JSON.stringify({hidden:(started.getUint32(60,true)&1)===1 && started.getUint16(64,true)===0,shared:Number(child.stdout)>1}));
+renameSync('console.part',${JSON.stringify(found)});
+`);
+  try {
+    for (const args of [['processes.mjs','supervise','1',dir,'console-test',process.execPath,program],['check-supervise.mjs',String(process.pid),program,'app']]) {
+      rmSync(found,{force:true});
+      const run=spawn(process.execPath,[resolve(import.meta.dir,args[0]),...args.slice(1)],{cwd:dir,detached:args[0]==='processes.mjs',stdio:['pipe','ignore','inherit']});
+      const ended=new Promise(done=>run.once('exit',done));
+      while(!existsSync(found) && run.exitCode===null) await new Promise(done=>setTimeout(done,20));
+      run.stdin.end(); await ended;
+      expect({program:args[0],...JSON.parse(readFileSync(found,'utf8'))}).toEqual({program:args[0],hidden:true,shared:true});
+    }
+  } finally { await removeBrowserProfile(dir); }
+},30000);
 
 test('setup selects supported pinned Binaryen archives on Windows and Unix', () => {
   expect(binaryenArchive('version_132','win32','x64')).toBe('binaryen-version_132-x86_64-windows.tar.gz');

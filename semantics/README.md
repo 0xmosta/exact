@@ -171,7 +171,7 @@ than that change task, stands after `land` and fires at the next dispatch, in
 that dispatch's `due` step.
 A primitive `clock +0` still fires due timers as well as continuations.
 
-The device runner (`scripts/agent-test.mjs`, `testMutationClock`) advances one
+The device runner (`testMutationClock`, `scripts/agent-test-clock.mjs`) advances one
 millisecond per mutation request, reading the runner's cumulative counter after
 each delivered operation and again after each advance, at most sixteen rounds.
 Delivery uses these device advances so a task armed for one millisecond by a

@@ -252,14 +252,16 @@ export function whenEnded(kill) {
 const exitStatus = child => child?.exitCode ?? (child?.signalCode ? 128 + constants.signals[child.signalCode] : null);
 const exitReason = child => child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode}`;
 
+/** How long a server may take to answer. On a busy machine one that starts in under a second can need more than ten. */
+const READY_MS = 30_000;
 /** Waits for this launch to answer; a signal exit is a death even though exitCode stays null. */
 async function untilAnswers(server, child, tail, group) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + READY_MS;
   for (;;) {
     if (group) groupAlive(group);
     const answered = await answering(server.url);
     if (exitStatus(child) != null || !answered && Date.now() >= deadline)
-      return `${server.entry} ${exitStatus(child) != null ? `exited (${exitReason(child)})` : 'did not answer in 10 s'} before it answered at ${server.url}${tail() ? `: ${tail()}` : ''}`;
+      return `${server.entry} ${exitStatus(child) != null ? `exited (${exitReason(child)})` : `did not answer in ${READY_MS / 1000} s`} before it answered at ${server.url}${tail() ? `: ${tail()}` : ''}`;
     if (answered) { if (group) groupAlive(group); return null; }
     await Bun.sleep(25);
   }
@@ -472,8 +474,9 @@ async function started(dir, server, name, forward, give, takeOwnership) {
  * one leaves. A server that was already answering outside a drive stays running.
  * A named store keeps its database under .exact/agent/<storage>. An unnamed store gets a temporary one.
  * A fresh drive clears its database before launch and refuses to start while another server is using it.
- * An app with server.database set to false gets no database. */
-export async function driveServer(dir, storage, say = (line) => console.error(line), { fresh = false, lockTimeoutMs = 15_000 } = {}) {
+ * An app with server.database set to false gets no database.
+ * `lockTimeoutMs`: the drive that starts the server holds the lock until it answers, and the next one waits for that. */
+export async function driveServer(dir, storage, say = (line) => console.error(line), { fresh = false, lockTimeoutMs = READY_MS + 5_000 } = {}) {
   const server = appServer(dir);
   if (!server?.url) return null;
   if (server.refusal) throw new Error(`agent: ${server.refusal}`);

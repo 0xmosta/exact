@@ -64,6 +64,7 @@ mod resolve;
 mod retained;
 pub mod root;
 mod shape_schema;
+pub mod stack;
 pub mod web_bake;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 mod properties;

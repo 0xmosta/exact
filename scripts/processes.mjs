@@ -258,7 +258,9 @@ function keep(owner, dir, token, supervisor, command) {
   process.on('SIGTERM', end);
   for (const signal of ['SIGINT', 'SIGHUP']) process.on(signal, () => {});
   const spawn = () => {
-    try { server = Bun.spawn(command, { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' }); }
+    // On Windows this process has no console. A console program that it starts would get one with a window; hidden,
+    // the server shares its console with the programs that it starts.
+    try { server = Bun.spawn(command, { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit', windowsHide: true }); }
     catch (e) { console.error(e.message); process.exit(1); }
   };
   if (windows) {

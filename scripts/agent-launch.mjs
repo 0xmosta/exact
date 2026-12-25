@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { types as utilTypes } from 'node:util';
 import { cacheLockRoot, filesystemLock } from './filesystem.mjs';
 import { RustMissing } from './tools.mjs';
+import { alive } from './processes.mjs';
 import { webPackageBindingChanged } from '../js/bake/src/package-config.mjs';
 import { boundSettings, buildHasTypescript, isSettingInput, settingInputs, sourceInputChanges, scanEmbeddedCompat, singleEmbeddedCompat } from '../js/bake/src/__exact_env.mjs';
 export { bakedSettingChanges, builtSettingLines } from '../js/bake/src/__exact_env.mjs';
@@ -112,21 +113,21 @@ export async function quitBrowser(child, cdp, exited, { ms = 10000, kill = () =>
   if (child.exitCode === null && child.signalCode === null) throw new Error(`Chrome ${child.pid} did not exit`);
 }
 
-/** The helper never establishes browser exit; both recorded children must exit.
- * `terminate` is the owned helper-spawn boundary used by the refusal fixtures. */
+/** The helper never establishes browser exit: the system must no longer run either recorded child. `terminate` is the
+ * owned helper-spawn boundary of the refusal fixtures. On a busy machine it and the exit it forces can take `forceMs`. */
 export async function closeWindowsBrowser(child, cdp, exited, profile, terminate = pid =>
-  spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {windowsHide:true, stdio:['ignore','pipe','pipe']})) {
+  spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {windowsHide:true, stdio:['ignore','pipe','pipe']}), forceMs = 10000) {
   const start = performance.now(), elapsed = () => Math.round(performance.now() - start);
-  const detail = {}, wait = async promise => {
+  const detail = {}, wait = async (promise, ms = forceMs) => {
     let timer;
-    try { return await Promise.race([promise.then(() => true), new Promise(resolve => { timer = setTimeout(() => resolve(false), 2000); })]); }
+    try { return await Promise.race([promise.then(() => true), new Promise(resolve => { timer = setTimeout(() => resolve(false), ms); })]); }
     finally { clearTimeout(timer); }
   };
   const bounded = value => value == null ? null : String(value).slice(-2048);
-  const didExit = process => process.exitCode !== null || process.signalCode !== null;
+  const didExit = child => child.exitCode !== null || child.signalCode !== null || !alive(child.pid);
   try { await cdp.send('Browser.close', {}, undefined, 2000); detail.cdp = {outcome:'reply', ms:elapsed()}; }
   catch (error) { detail.cdp = {error:bounded(error.message), ms:elapsed()}; }
-  await wait(exited);
+  await wait(exited, 2000);
   detail.graceMs = elapsed();
   let helper, helperExit = Promise.resolve();
   if (!didExit(child)) {
@@ -158,7 +159,7 @@ export async function closeWindowsBrowser(child, cdp, exited, profile, terminate
   }
   // Reap the helper and observe Chrome concurrently within the existing final
   // wait. Neither helper success nor closed output pipes certify either exit.
-  await wait(Promise.all([exited, helperExit]));
+  if (helper || !didExit(child)) await wait(Promise.all([exited, helperExit]));
   const helperLive = helper?.pid && !didExit(helper);
   if (helper) {
     Object.assign(detail.taskkill, {status:helper.exitCode, signal:helper.signalCode});

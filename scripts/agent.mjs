@@ -282,8 +282,9 @@ export async function main(argv, injected = {}) {
         const fixedPort = host === 'web' ? webPort(flags.port) : null;
         const maybeParallel = testFiles.length > 1 && host === 'web' && !elsewhere && !running && browserName === 'chrome' && fixedPort == null && requested > 1;
         const sharedServer = maybeParallel && (!precompiled.size || needsServer) && Boolean(requestServer(dir).url);
-        const sharedPool = !injected.runTests && testFiles.length > 1 && canUseWebPool({ host, browser: browserName, elsewhere })
-          ? createWebTestPool({ app: flags.app, webDist: flags.webDist, plan: flags.plan, port: fixedPort, noCache: flags.noCache })
+        const createPool = injected.createWebTestPool ?? (injected.runTests ? null : createWebTestPool);
+        const sharedPool = createPool && testFiles.length > 1 && canUseWebPool({ host, browser: browserName, elsewhere })
+          ? createPool({ app: flags.app, webDist: flags.webDist, plan: flags.plan, port: fixedPort, noCache: flags.noCache })
           : null;
         const sharedPlanCache = !injected.runTests && !sharedPool && testFiles.length > 1 && host === 'web' && !elsewhere && flags.plan
           ? createPlanBuildCache()
@@ -368,10 +369,11 @@ export async function main(argv, injected = {}) {
             return 1;
           }
           if (flags.json) {
-            const payload = { ...(testFiles.length > 1 ? { file: label } : {}), passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, ...(r.cached ? { cached: r.cached } : {}), results: r.results };
+            const payload = { ...(testFiles.length > 1 ? { file: label } : {}), passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, ...(r.cached ? { cached: r.cached } : {}), ...(r.unclean ? { unclean: r.unclean } : {}), results: r.results };
             await writeLine(JSON.stringify(payload));
           } else {
             for (const t of r.results) if (!said.has(t)) report(t);
+            for (const line of r.unclean ?? []) await writeErr(`after the test: ${line}`);
             await writeLine(`${r.passed} passed, ${r.failed} failed${r.skipped ? `, ${r.skipped} skipped` : ''}`);
             if (r.cached) {
               const ran = r.passed + r.failed - r.cached;
@@ -421,7 +423,9 @@ export async function main(argv, injected = {}) {
           return exit;
         } finally {
           clearInterval(beat);
-          await sharedPool?.close();
+          await sharedPool?.close().catch(error => flags.json
+            ? writeLine(JSON.stringify({ unclean: [error.message] }))
+            : writeErr(`after the tests: ${error.message}`));
           sharedPlanCache?.close();
         }
       },

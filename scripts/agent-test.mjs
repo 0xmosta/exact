@@ -22,6 +22,7 @@ import { backendClock, backendClockNote, backendHead } from './agent-backend-clo
 import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, refuseBrowserOwner, removeDriveStore, unsupportedPlatformView, webPort } from './agent-launch.mjs';
 import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
+import { testMutationClock } from './agent-test-clock.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
 import { canCacheWebTestRun, createWebTestCache } from './agent-web-test-cache.mjs';
 import { faultPrefixKey } from '../host/web/faults.js';
@@ -700,12 +701,13 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
   phone ??= launched.EXACT_PHONE;
   const readDevice = iosTestDevice(host, selected, { device, phone, env: launched });
   const unlaunched = (t) => testUnlaunched(t, host, readDevice);
-  const results = [], landed = (result) => { results.push(result); atResult?.(result); };
+  // `unclean`: what did not end after its test, such as a browser that still runs. The results stand without it.
+  const results = [], unclean = [], landed = (result) => { results.push(result); atResult?.(result); };
   const outcome = () => {
     const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
     const cached = results.filter((r) => r.cached).length;
     if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
-    return { passed: results.length - failed - skipped, failed, skipped, ...(cached ? { cached } : {}), results };
+    return { passed: results.length - failed - skipped, failed, skipped, ...(cached ? { cached } : {}), ...(unclean.length ? { unclean } : {}), results };
   };
   const activeTests = tests.filter((t) => !unlaunched(t));
   if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
@@ -893,7 +895,7 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
     // at the virtual time the test had reached, as a phone restarted at 9:05 wakes at 9:05 (LLP 1116.009 D1).
     // It asks what persists, so storage the app started and did not await finishes first, as `clock data` lands it
     // (LLP 1097 D9): a write lost at `reload` is what a crash does. The next `logs` begins with what it waited for.
-    let sessionClosed = false;
+    let sessionClosed = false, stillRuns = false;
     const reload = async (overrideUrl = undefined) => {
       facts.restoreSubstitutes = true;
       mutationClocks.clear();
@@ -1435,22 +1437,23 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
       if (!sessionClosed) {
         if (apk && !end?.keep && closedAt == null) await s.op({ op: 'clean_store', appId: id, store }).catch(() => {});
         // A window the test closed took its session (on macOS, the app) with it: nothing is left to close but the carrier.
-        await s.close().catch((e) => { if (closedAt == null) throw e; });
+        await s.close().catch((e) => { if (closedAt == null) { stillRuns = true; unclean.push(`${t.name}: ${e.message}`); } });
       }
     }
     try { running?.check(); } catch (e) { failures.push(`${t.name}: ${e.message}`); }
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });
-    if (chrome && !end?.keep) await removeDriveStore(driveStore(selected, store, env), store).catch(() => {});
-    else if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
-    else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
+    const keepStore = end?.keep || stillRuns; // What still runs may write to its store.
+    if (chrome && !keepStore) await removeDriveStore(driveStore(selected, store, env), store).catch(() => {});
+    else if (base && !keepStore) rmSync(resolve(base, store), { recursive: true, force: true });
+    else if (!base && !keepStore) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
     const result = { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
-    if (cacheSlot?.cacheable) resultCache.record(cacheSlot, result, { propertyChecks: testPropertyChecks, externalNetwork: touchedExternal });
+    if (cacheSlot?.cacheable && !stillRuns) resultCache.record(cacheSlot, result, { propertyChecks: testPropertyChecks, externalNetwork: touchedExternal });
     return result;
   };
   try {
     await runOrderedPool(tests, effectiveWorkers, runOne, { onResult: landed, shouldStop: () => done, gate: effectiveWorkers > 1 ? gate : null });
   } finally {
-    await ownedPool?.close();
+    await ownedPool?.close().catch((e) => { unclean.push(e.message); });
     ownedPlanCache?.close();
   }
   return outcome();
@@ -1473,29 +1476,4 @@ export async function reloadWeb(s) {
 }
 
 export { driverCapabilities } from './help.mjs';
-
-/** One millisecond per source mutation request, counted once across data continuations.
- * Action arguments retain their atomic snapshot; the next action sees the advanced clock. */
-export function testMutationClock() {
-  let cursor=0, state;
-  return {
-    get state() { return state; },
-    reset() { cursor=0; state=undefined; },
-    async advance(s, observe) {
-      let total=0, delta=0;
-      for(let round=0;round<=16;round++) {
-        state=await s.state();
-        if (observe) await observe(state, delta);
-        const requests=state.mutationRequests;
-        if (!Number.isSafeInteger(requests) || requests<cursor) throw new Error('test clock: driver did not return a monotonic mutation request count');
-        const mutations=requests-cursor;
-        cursor=requests;
-        if (!mutations) return total;
-        if (round === 16) throw new Error('test clock: mutations kept issuing requests across 16 automatic clock steps');
-        total+=mutations;
-        delta=mutations;
-        await s.clock('+'+mutations);
-      }
-    },
-  };
-}
+export { testMutationClock };

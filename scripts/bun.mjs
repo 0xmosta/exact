@@ -7,7 +7,8 @@ export function ensureBun(pin) {
   const {dirname, resolve, delimiter} = require('node:path');
   const {homedir} = require('node:os');
   const {spawnSync} = require('node:child_process');
-  const versioned = resolve(homedir(), `.bun-${pin}/bin/bun`);
+  // `existsSync` finds the Windows program only under its whole name.
+  const versioned = resolve(homedir(), `.bun-${pin}/bin/bun${process.platform === 'win32' ? '.exe' : ''}`);
   const candidate = process.env.BUN || (existsSync(versioned) ? versioned : process.execPath);
   const executable = Bun.which(candidate);
   if (!executable) throw new Error(`BUN=${candidate} was not found; use ~/.bun-${pin}/bin/bun`);
