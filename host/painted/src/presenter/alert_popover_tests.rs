@@ -1267,6 +1267,8 @@ fn a_modal_dialogs_background_keeps_its_radius_and_opacity() {
     let (red, white) = ((255, 0, 0), (255, 255, 255));
     assert_eq!(page(""), [red, red]);
     assert_eq!(page("border-radius=40"), [white, red]);
+    // Painted apart, by a painter of its own.
+    assert_eq!(page(r#"rotate="y 30deg""#), [white, red]);
     let [corner, middle] = page("opacity=0.5");
     assert_eq!(corner, middle);
     assert!((126..=129).contains(&middle.1), "{middle:?}");

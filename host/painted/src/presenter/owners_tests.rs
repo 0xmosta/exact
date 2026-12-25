@@ -550,6 +550,62 @@ component App
     );
 }
 
+/// A modal dialog has a block to fit in and is no owner. Its background keeps to its box, and
+/// the route that it is open over keeps its canvas.
+#[test]
+fn an_open_dialog_leaves_the_canvas_to_its_route() {
+    let source = r##"routes nav
+  home "/"
+component App
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" background-color="#ffffff" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` testId="route-home" position="absolute" inset=0 background-color="#00ff00" border-radius=30
+            button "Open" testId="open" commandfor=`box-${e.id}` command="show-modal" width=120 height=30
+            dialog id=`box-${e.id}` testId="box" width=200 height=200 background-color="#ff0000" border-radius=40
+              ::backdrop
+                background-color="transparent"
+              text "Hi"
+"##;
+    let window = Window {
+        bars: [52.0, 0.0, 34.0, 0.0],
+        cutout: [0.0; 4],
+        keyboard: [0.0; 4],
+        gestures: [0.0; 4],
+        size: (412., 840.),
+    };
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        Nothing,
+        window.size,
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(p.set_window(window), None);
+    p.sync_owners();
+    p.serve_overlays();
+    p.frame();
+    tap(&mut p, "open").unwrap();
+    let (x, y, w, h) = p.rect_of(id_of(&p, "box")).unwrap();
+    assert_eq!((w, h), (200.0, 200.0));
+    let frame = p.frame();
+    let at = |x: f32, y: f32| pixel(&frame, x as u32, y as u32);
+    assert_eq!(at(5., 5.), [0, 255, 0], "the route's top band and corner");
+    assert_eq!(at(200., 835.), [0, 255, 0], "the route's bottom band");
+    assert_eq!(
+        at(x + 197., y + 197.),
+        [0, 255, 0],
+        "outside the dialog's corner"
+    );
+    assert_eq!(at(x + 100., y + 100.), [255, 0, 0], "inside the dialog");
+}
+
 /// A sheet route with an authored translucent background colour paints its
 /// D3 canvas once across the whole sheet allocation (handle band and content root alike), while a
 /// bare sheet route without an authored background keeps the sheet's ground (LLP 1123 D3).

@@ -1148,7 +1148,7 @@ impl Painter {
         if let Some(color) = split::row_background(self.split.as_ref(), node, self.dark) {
             paint.background = color;
         }
-        let owner_canvas = self.suppresses_owner_background(walk.scene.kernel, node);
+        let owner_canvas = self.suppresses_owner_background(walk, node);
         if self.stage.bare(node) || owner_canvas {
             paint.background = [0; 4];
         }

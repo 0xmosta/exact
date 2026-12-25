@@ -123,10 +123,14 @@ impl Painter {
     /// canvas"). A bare sheet route keeps the sheet's ground, a material or CSS `backdrop-filter`
     /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text. An open
     /// modal dialog has a block to fit in and is no content owner: its background is its box's.
-    pub(super) fn suppresses_owner_background(&self, kernel: &Kernel, node: &NodeRef<'_>) -> bool {
-        if kernel.owner_block(node.id).is_none()
+    pub(super) fn suppresses_owner_background(
+        &self,
+        walk: &Walk<'_, '_>,
+        node: &NodeRef<'_>,
+    ) -> bool {
+        if walk.scene.kernel.owner_block(node.id).is_none()
             || self.stage.bare(node)
-            || self.alerts.iter().any(|open| open.key == node.key)
+            || walk.alerts.contains(&node.key)
             || node.props.str(PropId::BackgroundMaterial).is_some()
         {
             return false;
@@ -148,7 +152,7 @@ impl Painter {
         offset: PaintOffset,
     ) {
         if self.flatten == Some(node.id)
-            || !self.suppresses_owner_background(walk.scene.kernel, node)
+            || !self.suppresses_owner_background(walk, node)
             || !super::visibility::paints_with(
                 walk.scene.kernel,
                 walk.scene.presented,
