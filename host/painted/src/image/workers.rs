@@ -762,7 +762,9 @@ impl Backend {
         self.wake_read.lock().unwrap().as_raw_fd()
     }
     pub fn drain_wake(&self) {
-        if !self.wake_pending.load(Ordering::Acquire) {
+        // As `Executor::ack_wake`: `notify` writes before it stores `wake_pending`, and a Windows
+        // stream left unread wakes nobody again.
+        if !cfg!(windows) && !self.wake_pending.load(Ordering::Acquire) {
             return;
         }
         self.wake_pending.swap(false, Ordering::AcqRel);

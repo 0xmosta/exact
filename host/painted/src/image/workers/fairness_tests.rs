@@ -569,3 +569,17 @@ fn published_capture_filter_enforces_ordinary_2048_side_cap() {
     assert!(published_fits(px(2048, 2048), px(1500, 1500), false));
     assert!(!published_fits(px(2048, 2048), px(1024, 1024), false));
 }
+
+#[cfg(windows)]
+#[test]
+fn a_poll_between_a_wake_and_its_record_rearms_the_stream() {
+    let backend = Backend::for_workers_local(&workers());
+    for _ in 0..2 {
+        backend.notify();
+        // The worker has written, which starts the window's turn, and has not stored yet.
+        backend.wake_pending.store(false, Ordering::Release);
+        backend.drain_wake();
+        let read = backend.wake_read.lock().unwrap().read(&mut [0; 1]);
+        assert!(read.is_err(), "the next wake would not be heard");
+    }
+}
